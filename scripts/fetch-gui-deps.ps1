@@ -88,7 +88,7 @@ public class ReadBootstrapConstants {
 }
 '@ | Set-Content -Path $probe -Encoding utf8
 
-$probeOutput = & $javaExe.FullName $probe "build/app/morphe-desktop.jar" 2>&1 | Out-String
+$probeOutput = & $javaExe $probe "build/app/morphe-desktop.jar" 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {
     Remove-Item $probe -Force -ErrorAction SilentlyContinue
     throw "Could not resolve Skiko metadata from the verified Morphe JAR: $probeOutput"
