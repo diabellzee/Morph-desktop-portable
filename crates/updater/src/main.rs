@@ -1003,7 +1003,7 @@ fn run_update(mode: UpdateMode) -> Result<()> {
             || !sha256_file(&active_jar)?.eq_ignore_ascii_case(&manifest.morphe.sha256)
         {
             append_log(
-                root,
+                &root,
                 &format!(
                     "Active Morphe {} is missing or corrupt; self-healing.",
                     current.app
@@ -1016,7 +1016,7 @@ fn run_update(mode: UpdateMode) -> Result<()> {
         let active_runtime = root.join("runtime").join(&current.runtime);
         if let Err(error) = validate_java_home(&active_runtime, manifest.jre.major) {
             append_log(
-                root,
+                &root,
                 &format!(
                     "Active Temurin {} failed validation ({error:#}); self-healing.",
                     current.runtime
@@ -1071,7 +1071,7 @@ fn run_update(mode: UpdateMode) -> Result<()> {
             ),
         );
     } else {
-        append_log(root, "No Morphe or JRE update is available.");
+        append_log(&root, "No Morphe or JRE update is available.");
     }
 
     let _ = (target_app, target_runtime);
