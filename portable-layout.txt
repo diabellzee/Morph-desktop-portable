@@ -1,0 +1,10 @@
+MorphePortable/
+├── MorphePortable.exe
+├── MorphePortableUpdater.exe
+├── app/
+│   └── morphe-desktop.jar
+├── runtime/
+│   ├── current.txt
+│   └── <temurin-version>/
+├── data/
+└── manifest.json

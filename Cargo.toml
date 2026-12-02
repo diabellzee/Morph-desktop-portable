@@ -1,0 +1,20 @@
+[workspace]
+members = ["crates/launcher", "crates/updater"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/yourname/morphe-desktop-portable"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+sha2 = "0.10"
+hex = "0.4"
+zip = "6"
+anyhow = "1"
+tempfile = "3"

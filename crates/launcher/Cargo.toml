@@ -1,0 +1,9 @@
+[package]
+name = "morphe-portable"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "MorphePortable"
+path = "src/main.rs"
