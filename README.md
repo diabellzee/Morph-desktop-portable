@@ -1,4 +1,4 @@
-# Portable Desktop Distribution Wrapper
+# Morph Desktop Portable
 
 An unofficial, portable Windows x64 packaging layer for Morphe Desktop. The wrapper is written in Rust and bundles the latest compatible Eclipse Temurin JRE (Java 25 baseline, automatically raised when upstream requires a newer major).
 
