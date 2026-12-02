@@ -235,7 +235,11 @@ fn updater_data_dir(root: &Path) -> PathBuf {
 fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("target has no parent")?;
     fs::create_dir_all(parent)?;
-    let temporary = parent.join(format!(".{}.{}.tmp", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    let temporary = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
     {
         let mut file = File::create(&temporary)?;
         file.write_all(bytes)?;
@@ -298,7 +302,13 @@ fn fetch_manifest(client: &Client, root: &Path) -> Result<Manifest> {
     }
     let manifest: Manifest = serde_json::from_slice(&bytes).context("invalid manifest JSON")?;
     validate_manifest(&manifest)?;
-    save_manifest_cache(root, &ManifestCache { etag, manifest: manifest.clone() })?;
+    save_manifest_cache(
+        root,
+        &ManifestCache {
+            etag,
+            manifest: manifest.clone(),
+        },
+    )?;
     Ok(manifest)
 }
 
@@ -436,12 +446,19 @@ fn should_install(target: &str, current: &str, component: &str) -> Result<bool> 
 
 fn quarantine_version_dir(parent: &Path, version: &str, kind: &str) -> Result<()> {
     let source = parent.join(version);
-    if !source.exists() { return Ok(()); }
+    if !source.exists() {
+        return Ok(());
+    }
     let quarantine = parent.join(format!(".broken-{kind}-{version}-{}", std::process::id()));
-    if quarantine.exists() { fs::remove_dir_all(&quarantine)?; }
-    fs::rename(&source, &quarantine).with_context(|| format!(
-        "cannot quarantine broken {kind} version directory {}", source.display()
-    ))?;
+    if quarantine.exists() {
+        fs::remove_dir_all(&quarantine)?;
+    }
+    fs::rename(&source, &quarantine).with_context(|| {
+        format!(
+            "cannot quarantine broken {kind} version directory {}",
+            source.display()
+        )
+    })?;
     Ok(())
 }
 
@@ -456,14 +473,22 @@ fn install_morphe(client: &Client, root: &Path, package: &MorphePackage) -> Resu
         if actual.eq_ignore_ascii_case(&package.sha256) {
             return Ok(final_dir);
         }
-        append_log(root, &format!(
-            "Morphe {} is corrupt; quarantining it for self-healing.", package.version
-        ));
+        append_log(
+            root,
+            &format!(
+                "Morphe {} is corrupt; quarantining it for self-healing.",
+                package.version
+            ),
+        );
         quarantine_version_dir(&app_root, &package.version, "app")?;
     } else if final_dir.exists() {
-        append_log(root, &format!(
-            "Morphe {} is incomplete; quarantining it for self-healing.", package.version
-        ));
+        append_log(
+            root,
+            &format!(
+                "Morphe {} is incomplete; quarantining it for self-healing.",
+                package.version
+            ),
+        );
         quarantine_version_dir(&app_root, &package.version, "app")?;
     }
 
@@ -616,17 +641,24 @@ fn install_jre(client: &Client, root: &Path, package: &JrePackage) -> Result<Pat
         match validate_java_home(&final_dir, package.major) {
             Ok(()) => return Ok(final_dir),
             Err(error) => {
-                append_log(root, &format!(
-                    "Temurin {} failed validation ({error:#}); quarantining it for self-healing.",
-                    package.version
-                ));
+                append_log(
+                    root,
+                    &format!(
+                        "Temurin {} failed validation ({error:#}); quarantining it for self-healing.",
+                        package.version
+                    ),
+                );
                 quarantine_version_dir(&runtime_root, &package.version, "runtime")?;
             }
         }
     } else if final_dir.exists() {
-        append_log(root, &format!(
-            "Temurin {} is incomplete; quarantining it for self-healing.", package.version
-        ));
+        append_log(
+            root,
+            &format!(
+                "Temurin {} is incomplete; quarantining it for self-healing.",
+                package.version
+            ),
+        );
         quarantine_version_dir(&runtime_root, &package.version, "runtime")?;
     }
 
@@ -763,7 +795,9 @@ fn acquire_updater_mutex(root: &Path, wait: bool) -> Result<Option<UpdaterMutex>
             unsafe { SetLastError(0) };
             let retry = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
             if retry.is_null() {
-                bail!("could not retry updater mutex (Windows error {})", unsafe { GetLastError() });
+                bail!("could not retry updater mutex (Windows error {})", unsafe {
+                    GetLastError()
+                });
             }
             if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
                 return Ok(Some(UpdaterMutex(retry)));
@@ -828,10 +862,7 @@ fn write_pending(root: &Path, app: &str, runtime: &str) -> Result<()> {
 fn read_pending(root: &Path) -> Option<PendingUpdate> {
     let bytes = fs::read(pending_path(root)).ok()?;
     let pending: PendingUpdate = serde_json::from_slice(&bytes).ok()?;
-    if pending.schema == 1
-        && valid_component(&pending.app)
-        && valid_component(&pending.runtime)
-    {
+    if pending.schema == 1 && valid_component(&pending.app) && valid_component(&pending.runtime) {
         Some(pending)
     } else {
         None
@@ -852,8 +883,15 @@ fn activate_pending(root: &Path, current: &ActiveVersions) -> Result<bool> {
         None => return Ok(false),
     };
 
-    let app = root.join("app").join(&pending.app).join("morphe-desktop.jar");
-    let runtime = root.join("runtime").join(&pending.runtime).join("bin").join("javaw.exe");
+    let app = root
+        .join("app")
+        .join(&pending.app)
+        .join("morphe-desktop.jar");
+    let runtime = root
+        .join("runtime")
+        .join(&pending.runtime)
+        .join("bin")
+        .join("javaw.exe");
     if !app.is_file() || !runtime.is_file() {
         append_log(root, "Pending update is incomplete; discarding it.");
         clear_pending(root)?;
@@ -908,13 +946,19 @@ fn run_update(mode: UpdateMode) -> Result<()> {
         }
 
         if !update_check_due(&root)? {
-            append_log(&root, "Finalize found no staged update; six-hour check interval has not elapsed.");
+            append_log(
+                &root,
+                "Finalize found no staged update; six-hour check interval has not elapsed.",
+            );
             return Ok(());
         }
     }
 
     if mode == UpdateMode::Background && !update_check_due(&root)? {
-        append_log(&root, "Skipped background update check; six-hour interval has not elapsed.");
+        append_log(
+            &root,
+            "Skipped background update check; six-hour interval has not elapsed.",
+        );
         return Ok(());
     }
 
@@ -934,33 +978,50 @@ fn run_update(mode: UpdateMode) -> Result<()> {
     }
 
     if compare_versions(&manifest.morphe.version, &current.app).is_lt() {
-        bail!("refusing to downgrade Morphe from {} to {}", current.app, manifest.morphe.version);
+        bail!(
+            "refusing to downgrade Morphe from {} to {}",
+            current.app,
+            manifest.morphe.version
+        );
     }
     if compare_versions(&manifest.jre.version, &current.runtime).is_lt() {
-        bail!("refusing to downgrade Temurin from {} to {}", current.runtime, manifest.jre.version);
+        bail!(
+            "refusing to downgrade Temurin from {} to {}",
+            current.runtime,
+            manifest.jre.version
+        );
     }
 
     // Only repair the active installation in explicit repair/finalize mode.
     // Background mode never mutates the version currently being used.
     if mode != UpdateMode::Background && !app_update {
-        let active_jar = root.join("app").join(&current.app).join("morphe-desktop.jar");
+        let active_jar = root
+            .join("app")
+            .join(&current.app)
+            .join("morphe-desktop.jar");
         if !active_jar.is_file()
             || !sha256_file(&active_jar)?.eq_ignore_ascii_case(&manifest.morphe.sha256)
         {
-            append_log(root, &format!(
-                "Active Morphe {} is missing or corrupt; self-healing.",
-                current.app
-            ));
+            append_log(
+                root,
+                &format!(
+                    "Active Morphe {} is missing or corrupt; self-healing.",
+                    current.app
+                ),
+            );
         }
     }
 
     if mode != UpdateMode::Background && !jre_update {
         let active_runtime = root.join("runtime").join(&current.runtime);
         if let Err(error) = validate_java_home(&active_runtime, manifest.jre.major) {
-            append_log(root, &format!(
-                "Active Temurin {} failed validation ({error:#}); self-healing.",
-                current.runtime
-            ));
+            append_log(
+                root,
+                &format!(
+                    "Active Temurin {} failed validation ({error:#}); self-healing.",
+                    current.runtime
+                ),
+            );
         }
     }
 
@@ -1028,16 +1089,29 @@ fn cleanup_old_versions(root: &Path) -> Result<()> {
     // version is simply retained when deletion fails.
     let current = read_state(&root.join("current.txt"));
     let previous = read_state(&root.join("previous.txt"));
-    let keep_app = [current.as_ref().map(|s| s.app.as_str()), previous.as_ref().map(|s| s.app.as_str())];
-    let keep_runtime = [current.as_ref().map(|s| s.runtime.as_str()), previous.as_ref().map(|s| s.runtime.as_str())];
+    let keep_app = [
+        current.as_ref().map(|s| s.app.as_str()),
+        previous.as_ref().map(|s| s.app.as_str()),
+    ];
+    let keep_runtime = [
+        current.as_ref().map(|s| s.runtime.as_str()),
+        previous.as_ref().map(|s| s.runtime.as_str()),
+    ];
 
     for (kind, keep) in [("app", keep_app), ("runtime", keep_runtime)] {
         let dir = root.join(kind);
-        if !dir.is_dir() { continue; }
+        if !dir.is_dir() {
+            continue;
+        }
         for entry in fs::read_dir(&dir)? {
             let path = entry?.path();
-            if !path.is_dir() { continue; }
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
             if name.starts_with(".") || keep.iter().flatten().any(|v| *v == name) {
                 continue;
             }
