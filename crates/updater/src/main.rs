@@ -644,7 +644,10 @@ fn updater_mutex_name(root: &Path) -> String {
     let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let normalized = canonical.to_string_lossy().to_ascii_lowercase();
     let digest = Sha256::digest(normalized.as_bytes());
-    format!("Local\\PortableDesktopDistributionUpdater-{}", &hex::encode(digest)[..24])
+    format!(
+        "Local\\PortableDesktopDistributionUpdater-{}",
+        &hex::encode(digest)[..24]
+    )
 }
 
 #[cfg(windows)]

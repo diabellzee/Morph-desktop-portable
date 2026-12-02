@@ -138,12 +138,18 @@ fn run() -> Result<ExitCode, (String, u8)> {
     std::fs::create_dir_all(&data)
         .map_err(|e| (format!("Cannot create portable data directory:\n{e}"), 6))?;
 
-    let java_bin = javaw
-        .parent()
-        .ok_or_else(|| ("Cannot determine the bundled Java bin directory.".to_owned(), 7))?;
-    let java_home = java_bin
-        .parent()
-        .ok_or_else(|| ("Cannot determine the bundled JAVA_HOME directory.".to_owned(), 7))?;
+    let java_bin = javaw.parent().ok_or_else(|| {
+        (
+            "Cannot determine the bundled Java bin directory.".to_owned(),
+            7,
+        )
+    })?;
+    let java_home = java_bin.parent().ok_or_else(|| {
+        (
+            "Cannot determine the bundled JAVA_HOME directory.".to_owned(),
+            7,
+        )
+    })?;
     let mut path_entries = vec![java_bin.to_path_buf()];
     path_entries.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
     let process_path = env::join_paths(path_entries)
