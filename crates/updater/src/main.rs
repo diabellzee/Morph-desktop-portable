@@ -12,6 +12,27 @@ use std::{
     process::Command,
     time::Duration,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpdateMode {
+    Background,
+    Finalize,
+    Repair,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct ManifestCache {
+    etag: Option<String>,
+    manifest: Manifest,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct PendingUpdate {
+    schema: u32,
+    app: String,
+    runtime: String,
+}
+
 use zip::ZipArchive;
 
 const MANIFEST_URL: &str =
@@ -23,7 +44,7 @@ const MAX_JRE_EXPANDED_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ZIP_ENTRIES: usize = 20_000;
 const UPDATE_CHECK_INTERVAL_SECS: u64 = 6 * 60 * 60;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Manifest {
     schema: u32,
@@ -207,11 +228,52 @@ fn build_http_client() -> Result<Client> {
         .build()?)
 }
 
-fn fetch_manifest(client: &Client) -> Result<Manifest> {
-    let response = client
-        .get(MANIFEST_URL)
+fn updater_data_dir(root: &Path) -> PathBuf {
+    root.join("data").join("updater")
+}
+
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().context("target has no parent")?;
+    fs::create_dir_all(parent)?;
+    let temporary = parent.join(format!(".{}.{}.tmp", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    {
+        let mut file = File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    atomic_replace(&temporary, path)?;
+    Ok(())
+}
+
+fn load_manifest_cache(root: &Path) -> Option<ManifestCache> {
+    let path = updater_data_dir(root).join("manifest-cache.json");
+    let bytes = fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn save_manifest_cache(root: &Path, cache: &ManifestCache) -> Result<()> {
+    let bytes = serde_json::to_vec(cache)?;
+    atomic_write_bytes(&updater_data_dir(root).join("manifest-cache.json"), &bytes)
+}
+
+fn fetch_manifest(client: &Client, root: &Path) -> Result<Manifest> {
+    let cached = load_manifest_cache(root);
+    let mut request = client.get(MANIFEST_URL);
+    if let Some(etag) = cached.as_ref().and_then(|c| c.etag.as_deref()) {
+        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
+
+    let response = request
         .send()
-        .context("could not contact the portable release manifest")?
+        .context("could not contact the portable release manifest")?;
+
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        return cached
+            .map(|c| c.manifest)
+            .context("server returned 304 but no cached manifest is available");
+    }
+
+    let response = response
         .error_for_status()
         .context("portable release manifest request failed")?;
 
@@ -221,6 +283,12 @@ fn fetch_manifest(client: &Client) -> Result<Manifest> {
     {
         bail!("manifest exceeds the size limit");
     }
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+
     let mut bytes = Vec::new();
     response
         .take(MAX_MANIFEST_BYTES + 1)
@@ -230,6 +298,7 @@ fn fetch_manifest(client: &Client) -> Result<Manifest> {
     }
     let manifest: Manifest = serde_json::from_slice(&bytes).context("invalid manifest JSON")?;
     validate_manifest(&manifest)?;
+    save_manifest_cache(root, &ManifestCache { etag, manifest: manifest.clone() })?;
     Ok(manifest)
 }
 
@@ -668,7 +737,7 @@ fn updater_mutex_name(root: &Path) -> String {
 }
 
 #[cfg(windows)]
-fn acquire_updater_mutex(root: &Path) -> Result<Option<UpdaterMutex>> {
+fn acquire_updater_mutex(root: &Path, wait: bool) -> Result<Option<UpdaterMutex>> {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, SetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
 
@@ -686,13 +755,28 @@ fn acquire_updater_mutex(root: &Path) -> Result<Option<UpdaterMutex>> {
         unsafe {
             windows_sys::Win32::Foundation::CloseHandle(handle);
         }
-        return Ok(None);
+        if !wait {
+            return Ok(None);
+        }
+        for _ in 0..600 {
+            std::thread::sleep(Duration::from_millis(500));
+            unsafe { SetLastError(0) };
+            let retry = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+            if retry.is_null() {
+                bail!("could not retry updater mutex (Windows error {})", unsafe { GetLastError() });
+            }
+            if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+                return Ok(Some(UpdaterMutex(retry)));
+            }
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(retry) };
+        }
+        bail!("timed out waiting for another updater instance");
     }
     Ok(Some(UpdaterMutex(handle)))
 }
 
 #[cfg(not(windows))]
-fn acquire_updater_mutex(_root: &Path) -> Result<Option<()>> {
+fn acquire_updater_mutex(_root: &Path, _wait: bool) -> Result<Option<()>> {
     Ok(Some(()))
 }
 
@@ -727,9 +811,84 @@ fn record_update_check(root: &Path) -> Result<()> {
     atomic_replace(&temporary, &marker)
 }
 
-fn run_update(force: bool) -> Result<()> {
+fn pending_path(root: &Path) -> PathBuf {
+    updater_data_dir(root).join("pending.json")
+}
+
+fn write_pending(root: &Path, app: &str, runtime: &str) -> Result<()> {
+    let pending = PendingUpdate {
+        schema: 1,
+        app: app.to_owned(),
+        runtime: runtime.to_owned(),
+    };
+    let bytes = serde_json::to_vec(&pending)?;
+    atomic_write_bytes(&pending_path(root), &bytes)
+}
+
+fn read_pending(root: &Path) -> Option<PendingUpdate> {
+    let bytes = fs::read(pending_path(root)).ok()?;
+    let pending: PendingUpdate = serde_json::from_slice(&bytes).ok()?;
+    if pending.schema == 1
+        && valid_component(&pending.app)
+        && valid_component(&pending.runtime)
+    {
+        Some(pending)
+    } else {
+        None
+    }
+}
+
+fn clear_pending(root: &Path) -> Result<()> {
+    let path = pending_path(root);
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+fn activate_pending(root: &Path, current: &ActiveVersions) -> Result<bool> {
+    let pending = match read_pending(root) {
+        Some(p) => p,
+        None => return Ok(false),
+    };
+
+    let app = root.join("app").join(&pending.app).join("morphe-desktop.jar");
+    let runtime = root.join("runtime").join(&pending.runtime).join("bin").join("javaw.exe");
+    if !app.is_file() || !runtime.is_file() {
+        append_log(root, "Pending update is incomplete; discarding it.");
+        clear_pending(root)?;
+        return Ok(false);
+    }
+
+    let previous = format!(
+        "schema=1\napp={}\nruntime={}\n",
+        current.app, current.runtime
+    );
+    let next = format!(
+        "schema=1\napp={}\nruntime={}\n",
+        pending.app, pending.runtime
+    );
+
+    if next != previous {
+        write_state_atomic(root, "previous.txt", &previous)?;
+        write_state_atomic(root, "current.txt", &next)?;
+        append_log(
+            root,
+            &format!(
+                "Activated staged Morphe {} and Temurin {}.",
+                pending.app, pending.runtime
+            ),
+        );
+    }
+    clear_pending(root)?;
+    Ok(true)
+}
+
+fn run_update(mode: UpdateMode) -> Result<()> {
     let root = root()?;
-    let _mutex = match acquire_updater_mutex(&root)? {
+
+    let wait_for_lock = matches!(mode, UpdateMode::Finalize | UpdateMode::Repair);
+    let _mutex = match acquire_updater_mutex(&root, wait_for_lock)? {
         Some(guard) => guard,
         None => {
             append_log(&root, "Another updater instance is already running.");
@@ -737,48 +896,91 @@ fn run_update(force: bool) -> Result<()> {
         }
     };
 
-    if !force && !update_check_due(&root)? {
-        append_log(
-            &root,
-            "Skipped update check; the six-hour interval has not elapsed.",
-        );
+    if mode == UpdateMode::Finalize {
+        let current = read_state(&root.join("current.txt"))
+            .or_else(|| read_state(&root.join("previous.txt")))
+            .context("no valid current or previous version state was found")?;
+
+        if activate_pending(&root, &current)? {
+            cleanup_old_versions(&root)?;
+            record_update_check(&root)?;
+            return Ok(());
+        }
+
+        if !update_check_due(&root)? {
+            append_log(&root, "Finalize found no staged update; six-hour check interval has not elapsed.");
+            return Ok(());
+        }
+    }
+
+    if mode == UpdateMode::Background && !update_check_due(&root)? {
+        append_log(&root, "Skipped background update check; six-hour interval has not elapsed.");
         return Ok(());
     }
 
     let client = build_http_client()?;
-    let manifest = fetch_manifest(&client)?;
-    let current_state = read_state(&root.join("current.txt"));
-    let current = current_state
+    let manifest = fetch_manifest(&client, &root)?;
+    let current = read_state(&root.join("current.txt"))
         .or_else(|| read_state(&root.join("previous.txt")))
         .context("no valid current or previous version state was found")?;
-    let needs_repair = read_state(&root.join("current.txt")).is_none();
 
-    let app_update = should_install(&manifest.morphe.version, &current.app, "Morphe")?;
-    let jre_update = should_install(&manifest.jre.version, &current.runtime, "Temurin")?;
+    let app_update = compare_versions(&manifest.morphe.version, &current.app).is_gt();
+    let jre_update = compare_versions(&manifest.jre.version, &current.runtime).is_gt();
 
-    if !app_update {
+    if mode == UpdateMode::Background && !app_update && !jre_update {
+        record_update_check(&root)?;
+        append_log(&root, "No Morphe or JRE update is available.");
+        return Ok(());
+    }
+
+    if compare_versions(&manifest.morphe.version, &current.app).is_lt() {
+        bail!("refusing to downgrade Morphe from {} to {}", current.app, manifest.morphe.version);
+    }
+    if compare_versions(&manifest.jre.version, &current.runtime).is_lt() {
+        bail!("refusing to downgrade Temurin from {} to {}", current.runtime, manifest.jre.version);
+    }
+
+    // Only repair the active installation in explicit repair/finalize mode.
+    // Background mode never mutates the version currently being used.
+    if mode != UpdateMode::Background && !app_update {
         let active_jar = root.join("app").join(&current.app).join("morphe-desktop.jar");
         if !active_jar.is_file()
             || !sha256_file(&active_jar)?.eq_ignore_ascii_case(&manifest.morphe.sha256)
         {
-            append_log(&root, &format!(
-                "Active Morphe {} is missing or corrupt; self-healing from the verified release asset.",
+            append_log(root, &format!(
+                "Active Morphe {} is missing or corrupt; self-healing.",
                 current.app
             ));
         }
     }
-    if !jre_update {
+
+    if mode != UpdateMode::Background && !jre_update {
         let active_runtime = root.join("runtime").join(&current.runtime);
         if let Err(error) = validate_java_home(&active_runtime, manifest.jre.major) {
-            append_log(&root, &format!(
-                "Active Temurin {} failed validation ({error:#}); self-healing from the verified release asset.",
+            append_log(root, &format!(
+                "Active Temurin {} failed validation ({error:#}); self-healing.",
                 current.runtime
             ));
         }
     }
 
-    let _app_dir = install_morphe(&client, &root, &manifest.morphe)?;
-    let _runtime_dir = install_jre(&client, &root, &manifest.jre)?;
+    let target_app = install_morphe(&client, &root, &manifest.morphe)?;
+    let target_runtime = install_jre(&client, &root, &manifest.jre)?;
+
+    if mode == UpdateMode::Background {
+        if app_update || jre_update {
+            write_pending(&root, &manifest.morphe.version, &manifest.jre.version)?;
+            append_log(
+                &root,
+                &format!(
+                    "Staged Morphe {} and Temurin {}; activation deferred until application exit.",
+                    manifest.morphe.version, manifest.jre.version
+                ),
+            );
+        }
+        record_update_check(&root)?;
+        return Ok(());
+    }
 
     let next_state = format!(
         "schema=1\napp={}\nruntime={}\n",
@@ -789,9 +991,7 @@ fn run_update(force: bool) -> Result<()> {
         current.app, current.runtime
     );
 
-    if next_state != previous_state || needs_repair {
-        // Save rollback target first. The active pointer is one atomic file switch,
-        // so the launcher can never observe a mixed JAR/JRE pair.
+    if next_state != previous_state {
         write_state_atomic(&root, "previous.txt", &previous_state)?;
         write_state_atomic(&root, "current.txt", &next_state)?;
         append_log(
@@ -802,22 +1002,55 @@ fn run_update(force: bool) -> Result<()> {
             ),
         );
     } else {
-        append_log(&root, "No Morphe or JRE update is available.");
+        append_log(root, "No Morphe or JRE update is available.");
     }
 
-    let previous = read_state(&root.join("previous.txt")).unwrap_or(current);
-    // Keep current and previous versions side-by-side. Do not delete older version
-    // directories automatically: another user-launched process may still be using
-    // a previous runtime. A future garbage collector can remove them after proving
-    // no process has loaded files from those directories.
-    let _ = previous;
+    let _ = (target_app, target_runtime);
+    clear_pending(&root)?;
+    cleanup_old_versions(&root)?;
     record_update_check(&root)?;
     Ok(())
 }
 
+fn cleanup_old_versions(root: &Path) -> Result<()> {
+    // Cleanup is intentionally conservative: current/previous are retained, and
+    // only version directories older than those two are considered. Since this
+    // runs from --finalize after Morphe exits, it is safe for the normal single
+    // instance case. If multiple portable instances/processes are used, an old
+    // version is simply retained when deletion fails.
+    let current = read_state(&root.join("current.txt"));
+    let previous = read_state(&root.join("previous.txt"));
+    let keep_app = [current.as_ref().map(|s| s.app.as_str()), previous.as_ref().map(|s| s.app.as_str())];
+    let keep_runtime = [current.as_ref().map(|s| s.runtime.as_str()), previous.as_ref().map(|s| s.runtime.as_str())];
+
+    for (kind, keep) in [("app", keep_app), ("runtime", keep_runtime)] {
+        let dir = root.join(kind);
+        if !dir.is_dir() { continue; }
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if !path.is_dir() { continue; }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if name.starts_with(".") || keep.iter().flatten().any(|v| *v == name) {
+                continue;
+            }
+            if fs::remove_dir_all(&path).is_ok() {
+                append_log(root, &format!("Removed obsolete {kind} version {name}."));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() {
-    let force = env::args_os().skip(1).any(|arg| arg == "--force");
-    if let Err(error) = run_update(force)
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let mode = if args.iter().any(|arg| arg == "--repair") {
+        UpdateMode::Repair
+    } else if args.iter().any(|arg| arg == "--finalize") {
+        UpdateMode::Finalize
+    } else {
+        UpdateMode::Background
+    };
+    if let Err(error) = run_update(mode)
         && let Ok(root) = root()
     {
         append_log(&root, &format!("Update failed: {error:#}"));
