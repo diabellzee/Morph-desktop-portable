@@ -42,7 +42,7 @@ Invoke-WebRequest -Uri "$rawBase/NOTICE" -OutFile "$stage/licenses/Morphe-NOTICE
     "The bundled Temurin runtime retains its own legal/ directory and notices."
 ) | Set-Content -Path "$stage/licenses/UPSTREAM-SOURCES.txt" -Encoding utf8
 
-$buildInfo = [ordered]@{ portableVersion = $portableVersion; channel = "stable"; morphe = $metadata.morphe; jre = $metadata.jre; repository = "https://github.com/diabellzee/Morphe-desktop-portable" }
+$buildInfo = [ordered]@{ portableVersion = $portableVersion; wrapperRevision = $metadata.wrapperRevision; channel = "stable"; morphe = $metadata.morphe; jre = $metadata.jre; repository = "https://github.com/diabellzee/Morphe-desktop-portable" }
 $buildInfo | ConvertTo-Json -Depth 8 | Set-Content -Path "build/build-info.json" -Encoding utf8
 
 $readme = @"

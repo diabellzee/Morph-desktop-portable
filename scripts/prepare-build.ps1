@@ -76,7 +76,92 @@ $morpheSha = ([string]$morpheAsset.digest -replace '^sha256:', '').ToLowerInvari
 $jreSha = ([string]$temurinPackage.checksum).ToLowerInvariant()
 $tagJava = $javaVersion -replace '[^A-Za-z0-9.+-]', '-'
 $tagMorphe = [string]$morpheRelease.tag_name -replace '[^A-Za-z0-9.+-]', '-'
-$releaseTag = "portable-$tagMorphe-temurin-$tagJava-wrapper-$portableVersion"
+$wrapperRevision = if ($env:GITHUB_SHA -match '^[0-9a-fA-F]{40,64}
+
+$metadata = [ordered]@{
+    schema = 2
+    channel = "stable"
+    portableVersion = $portableVersion
+    wrapperRevision = $wrapperRevision
+    releaseTag = $releaseTag
+    releaseTitle = "Portable Desktop $($morpheRelease.tag_name) with Temurin $javaVersion"
+    minimumJavaMajor = $minimumJavaMajor
+    morphe = [ordered]@{
+        version = $morpheVersion
+        tag = [string]$morpheRelease.tag_name
+        url = [string]$morpheAsset.browser_download_url
+        sha256 = $morpheSha
+        sizeBytes = [long]$morpheAsset.size
+        sourceRepo = $morpheRepository
+        sourceUrl = "https://github.com/$morpheRepository/archive/refs/tags/$($morpheRelease.tag_name).zip"
+    }
+    jre = [ordered]@{
+        distribution = "temurin"
+        major = $javaMajor
+        version = $javaVersion
+        architecture = "x64"
+        os = "windows"
+        url = [string]$temurinPackage.link
+        sha256 = $jreSha
+        sizeBytes = [long]$temurinPackage.size
+    }
+}
+
+$changed = $true
+if ($env:FORCE_BUILD -ne "true") {
+    try {
+        $latestPortable = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repository/releases/latest"
+        $buildInfoAsset = $latestPortable.assets |
+            Where-Object { $_.name -eq "build-info.json" } |
+            Select-Object -First 1
+
+        if ($buildInfoAsset) {
+            $buildInfoPath = "build/previous-build-info.json"
+            Invoke-WebRequest -Headers $headers -Uri $buildInfoAsset.browser_download_url -OutFile $buildInfoPath
+            $previous = Get-Content $buildInfoPath -Raw | ConvertFrom-Json
+            $changed = (
+                $previous.portableVersion -ne $portableVersion -or
+                $previous.wrapperRevision -ne $metadata.wrapperRevision -or
+                $previous.morphe.tag -ne $metadata.morphe.tag -or
+                $previous.jre.version -ne $metadata.jre.version -or
+                $previous.morphe.sha256 -ne $metadata.morphe.sha256 -or
+                $previous.jre.sha256 -ne $metadata.jre.sha256
+            )
+        }
+    } catch {
+        Write-Host "No previous portable release could be inspected; a first build will be created."
+        $changed = $true
+    }
+} else {
+    $changed = $true
+    if ($env:GITHUB_RUN_NUMBER) {
+        $releaseTag = "$releaseTag-run$($env:GITHUB_RUN_NUMBER)-attempt$($env:GITHUB_RUN_ATTEMPT)"
+        $metadata.releaseTag = $releaseTag
+    }
+}
+
+$json = $metadata | ConvertTo-Json -Depth 8
+[System.IO.File]::WriteAllText(
+    "build/source-metadata.json",
+    $json,
+    [System.Text.UTF8Encoding]::new($false)
+)
+
+if ($env:GITHUB_OUTPUT) {
+    "changed=$($changed.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+    "release_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+}
+Write-Host "Morphe: $($metadata.morphe.tag)"
+Write-Host "Minimum Java: $minimumJavaMajor"
+Write-Host "Selected Temurin: $($metadata.jre.version)"
+Write-Host "Portable wrapper: $portableVersion"
+Write-Host "Build required: $changed"
+) {
+    $env:GITHUB_SHA.Substring(0, 12).ToLowerInvariant()
+} else {
+    "local"
+}
+$releaseTag = "portable-$tagMorphe-temurin-$tagJava-wrapper-$portableVersion-$wrapperRevision"
 
 $metadata = [ordered]@{
     schema = 2
