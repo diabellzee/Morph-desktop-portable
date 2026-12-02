@@ -1072,61 +1072,45 @@ fn run_update(mode: UpdateMode) -> Result<()> {
 }
 
 fn cleanup_old_versions(root: &Path) -> Result<()> {
-    // Cleanup is intentionally conservative: current/previous are retained, and
-    // only version directories older than those two are considered. Since this
-    // runs from --finalize after Morphe exits, it is safe for the normal single
-    // instance case. If multiple portable instances/processes are used, an old
-    // version is simply retained when deletion fails.
-    let current = read_state(&root.join("current.txt"));
-    let previous = read_state(&root.join("previous.txt"));
-    let keep_app = [
-        current.as_ref().map(|s| s.app.as_str()),
-        previous.as_ref().map(|s| s.app.as_str()),
-    ];
-    let keep_runtime = [
-        current.as_ref().map(|s| s.runtime.as_str()),
-        previous.as_ref().map(|s| s.runtime.as_str()),
-    ];
+    // Never delete a normal version directory automatically: another portable
+    // instance may still be running it. Only quarantine/staging directories
+    // created by this updater are safe to garbage-collect here.
+    let now = std::time::SystemTime::now();
 
-    for (kind, keep) in [("app", keep_app), ("runtime", keep_runtime)] {
+    for kind in ["app", "runtime"] {
         let dir = root.join(kind);
         if !dir.is_dir() {
             continue;
         }
+
         for entry in fs::read_dir(&dir)? {
             let path = entry?.path();
             if !path.is_dir() {
                 continue;
             }
+
             let name = path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or_default();
-            if name.starts_with(".") || keep.iter().flatten().any(|v| *v == name) {
+
+            if !(name.starts_with(".broken-") || name.starts_with(".staging-")) {
                 continue;
             }
-            if fs::remove_dir_all(&path).is_ok() {
-                append_log(root, &format!("Removed obsolete {kind} version {name}."));
+
+            let stale = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age >= Duration::from_secs(24 * 60 * 60));
+
+            if stale && fs::remove_dir_all(&path).is_ok() {
+                append_log(root, &format!("Removed stale {kind} updater directory {name}."));
             }
         }
     }
-    Ok(())
-}
 
-fn main() {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    let mode = if args.iter().any(|arg| arg == "--repair") {
-        UpdateMode::Repair
-    } else if args.iter().any(|arg| arg == "--finalize") {
-        UpdateMode::Finalize
-    } else {
-        UpdateMode::Background
-    };
-    if let Err(error) = run_update(mode)
-        && let Ok(root) = root()
-    {
-        append_log(&root, &format!("Update failed: {error:#}"));
-    }
+    Ok(())
 }
 
 #[cfg(test)]
