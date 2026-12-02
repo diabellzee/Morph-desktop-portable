@@ -1,10 +1,19 @@
-MorphePortable/
-├── MorphePortable.exe
-├── MorphePortableUpdater.exe
+PortableDesktop/
+├── PortableLauncher.exe
+├── PortableUpdater.exe
+├── current.txt                 # Atomic active JAR + JRE selection
+├── previous.txt                # Last known-good selection
 ├── app/
-│   └── morphe-desktop.jar
+│   └── <morphe-version>/
+│       └── morphe-desktop.jar
 ├── runtime/
-│   ├── current.txt
 │   └── <temurin-version>/
-├── data/
-└── manifest.json
+│       ├── bin/javaw.exe
+│       ├── bin/java.exe
+│       └── legal/
+├── data/                       # Persistent user data; never replaced
+├── manifest.json               # Manifest snapshot included in package
+└── licenses/
+    ├── Morphe-GPL-3.0.txt
+    ├── Morphe-NOTICE.txt
+    └── UPSTREAM-SOURCES.txt

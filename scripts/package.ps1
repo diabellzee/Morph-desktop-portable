@@ -1,64 +1,90 @@
 $ErrorActionPreference = "Stop"
-
-$root = (Resolve-Path ".").Path
-$dist = Join-Path $root "dist"
-$stage = Join-Path $root "build/stage"
-
+$metadata = Get-Content "build/source-metadata.json" -Raw | ConvertFrom-Json
+$portableVersion = (Get-Content "portable-version.txt" -Raw).Trim()
+$stage = Join-Path (Resolve-Path ".").Path "build/stage"
+$dist = Join-Path (Resolve-Path ".").Path "dist"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
-New-Item -ItemType Directory -Force -Path "$stage/app", "$stage/runtime", "$stage/data" | Out-Null
+New-Item -ItemType Directory -Force -Path "$stage/app/$($metadata.morphe.version)", "$stage/runtime/$($metadata.jre.version)", "$stage/data", "$stage/licenses" | Out-Null
 
-Copy-Item "build/app/morphe-desktop.jar" "$stage/app/morphe-desktop.jar"
-Copy-Item "target/x86_64-pc-windows-msvc/release/MorphePortable.exe" "$stage/MorphePortable.exe"
-Copy-Item "target/x86_64-pc-windows-msvc/release/MorphePortableUpdater.exe" "$stage/MorphePortableUpdater.exe"
+Copy-Item "build/app/morphe-desktop.jar" "$stage/app/$($metadata.morphe.version)/morphe-desktop.jar"
+Copy-Item "target/x86_64-pc-windows-msvc/release/PortableLauncher.exe" "$stage/PortableLauncher.exe"
+Copy-Item "target/x86_64-pc-windows-msvc/release/PortableUpdater.exe" "$stage/PortableUpdater.exe"
 
-$version = (Get-Content "build/runtime/version.txt").Trim()
-$sha = (Get-Content "build/runtime/sha256.txt").Trim()
-$url = (Get-Content "build/runtime/url.txt").Trim()
-$release = (Get-Content "build/morphe-tag.txt").Trim()
-
-$runtimeDir = Join-Path $stage "runtime/$version"
-New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
-Expand-Archive "build/runtime/temurin.zip" -DestinationPath "$stage/runtime/.extract" -Force
-
-$javaHome = Get-ChildItem "$stage/runtime/.extract" -Directory | Where-Object {
-    Test-Path (Join-Path $_.FullName "bin/javaw.exe")
-} | Select-Object -First 1
-
-if (-not $javaHome) {
-    if (Test-Path "$stage/runtime/.extract/bin/javaw.exe") {
-        $javaHome = Get-Item "$stage/runtime/.extract"
-    } else {
-        throw "Could not locate javaw.exe in Temurin archive."
-    }
+$extract = Join-Path (Resolve-Path ".").Path "build/runtime/extracted"
+if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+Expand-Archive -Path "build/runtime/temurin-jre.zip" -DestinationPath $extract -Force
+$javaw = Get-ChildItem -Path $extract -Filter "javaw.exe" -File -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
+if (-not $javaw) { throw "Temurin archive does not contain bin/javaw.exe." }
+$javaHome = $javaw.Directory.Parent.FullName
+if (-not (Test-Path (Join-Path $javaHome "bin/java.exe"))) { throw "Temurin JRE is missing bin/java.exe." }
+Copy-Item -Path (Join-Path $javaHome "*") -Destination "$stage/runtime/$($metadata.jre.version)" -Recurse -Force
+if (-not (Test-Path "$stage/runtime/$($metadata.jre.version)/bin/javaw.exe")) { throw "Runtime packaging failed: javaw.exe is missing." }
+$javaCheck = & "$stage/runtime/$($metadata.jre.version)/bin/java.exe" -version 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -or $javaCheck -notmatch ('"' + $metadata.jre.major)) {
+    throw "Bundled Java runtime does not report the expected Java major $($metadata.jre.major)."
 }
 
-Copy-Item "$($javaHome.FullName)/*" $runtimeDir -Recurse -Force
-Remove-Item "$stage/runtime/.extract" -Recurse -Force
-Set-Content "$stage/runtime/current.txt" $version
+@("schema=1", "app=$($metadata.morphe.version)", "runtime=$($metadata.jre.version)") | Set-Content -Path "$stage/current.txt" -Encoding ascii
+$manifest = [ordered]@{ schema = 2; channel = "stable"; portableVersion = $portableVersion; morphe = $metadata.morphe; jre = $metadata.jre }
+$manifest | ConvertTo-Json -Depth 8 | Set-Content -Path "$stage/manifest.json" -Encoding utf8
 
-$manifest = @{
-    schema = 1
-    channel = "stable"
-    jre = @{
-        distribution = "temurin"
-        version = $version
-        url = $url
-        sha256 = $sha
-    }
-} | ConvertTo-Json -Depth 5
+$rawBase = "https://raw.githubusercontent.com/MorpheApp/morphe-desktop/$($metadata.morphe.tag)"
+Invoke-WebRequest -Uri "$rawBase/LICENSE" -OutFile "$stage/licenses/Morphe-GPL-3.0.txt"
+Invoke-WebRequest -Uri "$rawBase/NOTICE" -OutFile "$stage/licenses/Morphe-NOTICE.txt"
+@(
+    "Morphe Desktop source: https://github.com/MorpheApp/morphe-desktop/tree/$($metadata.morphe.tag)"
+    "Corresponding Source archive: https://github.com/MorpheApp/morphe-desktop/archive/refs/tags/$($metadata.morphe.tag).zip"
+    "Corresponding Source release asset: $($metadata.morphe.sourceArchiveName)"
+    "Corresponding Source SHA-256: $($metadata.morphe.sourceArchiveSha256)"
+    "Upstream release: $($metadata.morphe.tag)"
+    "This package is an independent, unofficial portable distribution wrapper."
+    "The bundled Temurin runtime retains its own legal/ directory and notices."
+) | Set-Content -Path "$stage/licenses/UPSTREAM-SOURCES.txt" -Encoding utf8
 
-Set-Content "$stage/manifest.json" $manifest
+$buildInfo = [ordered]@{ portableVersion = $portableVersion; channel = "stable"; morphe = $metadata.morphe; jre = $metadata.jre; repository = "https://github.com/diabellzee/Morphe-desktop-portable" }
+$buildInfo | ConvertTo-Json -Depth 8 | Set-Content -Path "build/build-info.json" -Encoding utf8
 
-$zipName = "Morphe-Portable-$release-win-x64.zip"
+$readme = @"
+Portable Desktop distribution
+==============================
+
+Launch PortableLauncher.exe. No installer or system-wide Java installation is required.
+
+The application JAR and Temurin runtime are versioned under app/ and runtime/.
+The portable updater checks for updates after the application exits and activates
+verified versions by atomically replacing current.txt. Your data/ directory is never
+replaced by an application or runtime update.
+
+User data: data/
+Update log: data/logs/portable-updater.log
+
+This is an independent, unofficial distribution wrapper and is not endorsed by
+Morphe or Eclipse Adoptium. Upstream license and notice files are in licenses/.
+Temurin legal notices are retained in runtime/<version>/legal/ where provided.
+The corresponding Morphe source archive is supplied as a separate asset in the same GitHub Release.
+"@
+$readme | Set-Content -Path "$stage/README-PORTABLE.txt" -Encoding utf8
+
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-Compress-Archive -Path "$stage/*" -DestinationPath "$dist/$zipName" -CompressionLevel Optimal
-
-(Get-FileHash "$dist/$zipName" -Algorithm SHA256).Hash.ToLowerInvariant() |
-    Set-Content "$dist/$zipName.sha256"
-
+$zipName = "Portable-Desktop-$($metadata.morphe.tag)-Temurin-$($metadata.jre.version -replace '[^A-Za-z0-9.-]', '-')-win-x64.zip"
+$zipPath = Join-Path $dist $zipName
+Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -CompressionLevel Optimal
+$zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+"$zipHash  $zipName" | Set-Content -Path "$zipPath.sha256" -Encoding ascii
+Copy-Item "build/build-info.json" "$dist/build-info.json"
 Copy-Item "$stage/manifest.json" "$dist/manifest.json"
+@(
+    "$zipHash  $zipName"
+    "$(Get-FileHash "$dist/manifest.json" -Algorithm SHA256 | ForEach-Object Hash)  manifest.json"
+    "$(Get-FileHash "$dist/build-info.json" -Algorithm SHA256 | ForEach-Object Hash)  build-info.json"
+) | Set-Content -Path "$dist/SHA256SUMS.txt" -Encoding ascii
 
-"RELEASE_TAG=$release" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-Write-Host "Created $zipName"
+if ($env:GITHUB_OUTPUT) {
+    "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+    "release_tag=$($metadata.releaseTag)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+    "release_title=$($metadata.releaseTitle)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+    "source_zip_name=$sourceZipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+}
+Write-Host "Created $zipPath"
+Write-Host "SHA-256: $zipHash"

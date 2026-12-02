@@ -1,21 +1,19 @@
 $ErrorActionPreference = "Stop"
-
-$api = "https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=x64&image_type=jre&jvm_impl=hotspot&os=windows&vendor=eclipse"
-$data = Invoke-RestMethod -Uri $api -Headers @{ "User-Agent" = "MorphePortableBuilder" }
-
-$item = $data | Select-Object -First 1
-$pkg = $item.binary.package
-
-if (-not $pkg.link) { throw "Temurin JRE package URL not found." }
-
+$metadata = Get-Content "build/source-metadata.json" -Raw | ConvertFrom-Json
 New-Item -ItemType Directory -Force -Path "build/runtime" | Out-Null
-Invoke-WebRequest -Uri $pkg.link -OutFile "build/runtime/temurin.zip"
-
-$version = $item.version.semver
-$sha = (Get-FileHash "build/runtime/temurin.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
-
-$version | Out-File -FilePath "build/runtime/version.txt" -Encoding utf8
-$sha | Out-File -FilePath "build/runtime/sha256.txt" -Encoding utf8
-$pkg.link | Out-File -FilePath "build/runtime/url.txt" -Encoding utf8
-
-Write-Host "Temurin: $version"
+$destination = "build/runtime/temurin-jre.zip"
+Invoke-WebRequest -Uri $metadata.jre.url -OutFile $destination
+$actual = (Get-FileHash $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+if ((Get-Item $destination).Length -ne [long]$metadata.jre.sizeBytes) {
+    Remove-Item $destination -Force -ErrorAction SilentlyContinue
+    throw "Temurin archive size mismatch. Expected $($metadata.jre.sizeBytes) bytes."
+}
+if ((Get-Item $destination).Length -ne [long]$metadata.jre.sizeBytes) {
+    Remove-Item $destination -Force -ErrorAction SilentlyContinue
+    throw "Temurin archive size mismatch. Expected $($metadata.jre.sizeBytes) bytes."
+}
+if ($actual -ne $metadata.jre.sha256.ToLowerInvariant()) {
+    Remove-Item $destination -Force -ErrorAction SilentlyContinue
+    throw "Temurin JRE SHA-256 mismatch. Expected $($metadata.jre.sha256), got $actual."
+}
+Write-Host "Verified Temurin $($metadata.jre.version) ($actual)"

@@ -1,11 +1,11 @@
 [package]
-name = "morphe-portable-updater"
+name = "portable-updater"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "MorphePortableUpdater"
+name = "PortableUpdater"
 path = "src/main.rs"
 
 [dependencies]
@@ -15,6 +15,5 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tempfile.workspace = true
-tokio.workspace = true
 zip.workspace = true
+windows-sys.workspace = true
