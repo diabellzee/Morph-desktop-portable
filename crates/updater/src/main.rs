@@ -1116,6 +1116,23 @@ fn cleanup_old_versions(root: &Path) -> Result<()> {
     Ok(())
 }
 
+fn main() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let mode = if args.iter().any(|arg| arg == "--repair") {
+        UpdateMode::Repair
+    } else if args.iter().any(|arg| arg == "--finalize") {
+        UpdateMode::Finalize
+    } else {
+        UpdateMode::Background
+    };
+
+    if let Err(error) = run_update(mode)
+        && let Ok(root) = root()
+    {
+        append_log(&root, &format!("Update failed: {error:#}"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
