@@ -1,6 +1,6 @@
 # Portable Desktop Distribution Wrapper
 
-An unofficial, portable Windows x64 packaging layer for Morphe Desktop. The wrapper is written in Rust and bundles Eclipse Temurin JRE 25.
+An unofficial, portable Windows x64 packaging layer for Morphe Desktop. The wrapper is written in Rust and bundles the latest compatible Eclipse Temurin JRE (Java 25 baseline, automatically raised when upstream requires a newer major).
 
 > This is an independent community packaging project. It is not affiliated with, endorsed by, or an official distribution of Morphe or Eclipse Adoptium. No upstream logos are included.
 
@@ -42,7 +42,7 @@ Updates are installed after the application closes and are used on the next laun
 
 ## Automated releases
 
-GitHub Actions checks upstream stable Morphe releases and the latest Temurin 25 Windows x64 JRE once per day. It publishes a new portable release only when the Morphe version, JRE version, or wrapper version changes (or when manually forced).
+GitHub Actions checks upstream stable Morphe releases and the latest compatible Temurin Windows x64 JRE once per day. It publishes a new portable release only when the Morphe version, JRE version, or wrapper version changes (or when manually forced).
 
 The release contains:
 - Portable-Desktop-...-win-x64.zip
@@ -82,6 +82,6 @@ Do not place the portable package in a location that requires administrator priv
 
 The Rust wrapper source is MIT-licensed; see LICENSE.
 
-The redistributed Morphe JAR remains under its upstream GPLv3 license and NOTICE. The package carries the upstream LICENSE and NOTICE files. The exact Corresponding Source revision for the bundled upstream release is linked in `licenses/UPSTREAM-SOURCES.txt`. The bundled Temurin runtime retains the legal files supplied inside the upstream archive.
+The redistributed Morphe JAR remains under its upstream GPLv3 license and NOTICE. The package carries the upstream LICENSE and NOTICE files. The exact Corresponding Source archive for the bundled upstream release is supplied as a separate asset in the same GitHub Release and referenced in `licenses/UPSTREAM-SOURCES.txt`. The bundled Temurin runtime retains the legal files supplied inside the upstream archive.
 
 Review upstream branding and trademark notices before publishing binaries under a product name. This project does not include upstream logos or claim official status.

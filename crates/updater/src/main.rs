@@ -171,7 +171,7 @@ fn validate_manifest(manifest: &Manifest) -> Result<()> {
         || manifest.jre.os != "windows"
         || !manifest.jre.version.starts_with(&format!("{}.", manifest.jre.major))
     {
-        bail!("manifest does not describe the supported Temurin 25 Windows x64 runtime");
+        bail!("manifest does not describe a supported Temurin Windows x64 JRE (Java 21 or newer)");
     }
     validate_download_url(&manifest.morphe.url)?;
     validate_download_url(&manifest.jre.url)?;
@@ -680,37 +680,6 @@ fn record_update_check(root: &Path) -> Result<()> {
     atomic_replace(&temporary, &marker)
 }
 
-fn prune_version_directories(
-    root: &Path,
-    component: &str,
-    keep_current: &str,
-    keep_previous: &str,
-) -> Result<()> {
-    let directory = root.join(component);
-    if !directory.is_dir() {
-        return Ok(());
-    }
-
-    for entry in fs::read_dir(&directory)? {
-        let entry = entry?;
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-
-        // The updater mutex guarantees no concurrent writer is using staging.
-        if name.starts_with(".staging-") {
-            let _ = fs::remove_dir_all(path);
-        } else if valid_component(&name) && name != keep_current && name != keep_previous {
-            let _ = fs::remove_dir_all(path);
-        }
-    }
-    Ok(())
-}
-
 fn run_update(force: bool) -> Result<()> {
     let root = root()?;
     let _mutex = match acquire_updater_mutex()? {
@@ -781,8 +750,11 @@ fn run_update(force: bool) -> Result<()> {
     }
 
     let previous = read_state(&root.join("previous.txt")).unwrap_or(current);
-    prune_version_directories(&root, "app", &manifest.morphe.version, &previous.app)?;
-    prune_version_directories(&root, "runtime", &manifest.jre.version, &previous.runtime)?;
+    // Keep current and previous versions side-by-side. Do not delete older version
+    // directories automatically: another user-launched process may still be using
+    // a previous runtime. A future garbage collector can remove them after proving
+    // no process has loaded files from those directories.
+    let _ = previous;
     record_update_check(&root)?;
     Ok(())
 }

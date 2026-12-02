@@ -8,6 +8,10 @@ if ((Get-Item $destination).Length -ne [long]$metadata.jre.sizeBytes) {
     Remove-Item $destination -Force -ErrorAction SilentlyContinue
     throw "Temurin archive size mismatch. Expected $($metadata.jre.sizeBytes) bytes."
 }
+if ((Get-Item $destination).Length -ne [long]$metadata.jre.sizeBytes) {
+    Remove-Item $destination -Force -ErrorAction SilentlyContinue
+    throw "Temurin archive size mismatch. Expected $($metadata.jre.sizeBytes) bytes."
+}
 if ($actual -ne $metadata.jre.sha256.ToLowerInvariant()) {
     Remove-Item $destination -Force -ErrorAction SilentlyContinue
     throw "Temurin JRE SHA-256 mismatch. Expected $($metadata.jre.sha256), got $actual."

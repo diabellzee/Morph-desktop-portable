@@ -33,7 +33,10 @@ $rawBase = "https://raw.githubusercontent.com/MorpheApp/morphe-desktop/$($metada
 Invoke-WebRequest -Uri "$rawBase/LICENSE" -OutFile "$stage/licenses/Morphe-GPL-3.0.txt"
 Invoke-WebRequest -Uri "$rawBase/NOTICE" -OutFile "$stage/licenses/Morphe-NOTICE.txt"
 @(
-    "Morphe Desktop source: https://github.com/MorpheApp/morphe-desktop"
+    "Morphe Desktop source: https://github.com/MorpheApp/morphe-desktop/tree/$($metadata.morphe.tag)"
+    "Corresponding Source archive: https://github.com/MorpheApp/morphe-desktop/archive/refs/tags/$($metadata.morphe.tag).zip"
+    "Corresponding Source release asset: $($metadata.morphe.sourceArchiveName)"
+    "Corresponding Source SHA-256: $($metadata.morphe.sourceArchiveSha256)"
     "Upstream release: $($metadata.morphe.tag)"
     "This package is an independent, unofficial portable distribution wrapper."
     "The bundled Temurin runtime retains its own legal/ directory and notices."
@@ -59,6 +62,7 @@ Update log: data/logs/portable-updater.log
 This is an independent, unofficial distribution wrapper and is not endorsed by
 Morphe or Eclipse Adoptium. Upstream license and notice files are in licenses/.
 Temurin legal notices are retained in runtime/<version>/legal/ where provided.
+The corresponding Morphe source archive is supplied as a separate asset in the same GitHub Release.
 "@
 $readme | Set-Content -Path "$stage/README-PORTABLE.txt" -Encoding utf8
 
@@ -80,6 +84,7 @@ if ($env:GITHUB_OUTPUT) {
     "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
     "release_tag=$($metadata.releaseTag)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
     "release_title=$($metadata.releaseTitle)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+    "source_zip_name=$sourceZipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 }
 Write-Host "Created $zipPath"
 Write-Host "SHA-256: $zipHash"

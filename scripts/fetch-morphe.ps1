@@ -8,6 +8,10 @@ if ((Get-Item $destination).Length -ne [long]$metadata.morphe.sizeBytes) {
     Remove-Item $destination -Force -ErrorAction SilentlyContinue
     throw "Morphe JAR size mismatch. Expected $($metadata.morphe.sizeBytes) bytes."
 }
+if ((Get-Item $destination).Length -ne [long]$metadata.morphe.sizeBytes) {
+    Remove-Item $destination -Force -ErrorAction SilentlyContinue
+    throw "Morphe JAR size mismatch. Expected $($metadata.morphe.sizeBytes) bytes."
+}
 if ($actual -ne $metadata.morphe.sha256.ToLowerInvariant()) {
     Remove-Item $destination -Force -ErrorAction SilentlyContinue
     throw "Morphe JAR SHA-256 mismatch. Expected $($metadata.morphe.sha256), got $actual."

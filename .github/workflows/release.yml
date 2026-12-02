@@ -32,7 +32,7 @@ jobs:
     name: Check upstream versions
     runs-on: windows-latest
     outputs:
-      changed: \${{ steps.prepare.outputs.changed }}
+      changed: ${{ steps.prepare.outputs.changed }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,8 +41,8 @@ jobs:
         id: prepare
         shell: pwsh
         env:
-          GITHUB_TOKEN: \${{ github.token }}
-          FORCE_BUILD: \${{ inputs.force }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FORCE_BUILD: ${{ inputs.force }}
         run: ./scripts/prepare-build.ps1
 
   build:
@@ -77,6 +77,10 @@ jobs:
         shell: pwsh
         run: ./scripts/fetch-morphe.ps1
 
+      - name: Fetch Corresponding Source archive
+        shell: pwsh
+        run: ./scripts/fetch-source.ps1
+
       - name: Fetch verified Temurin JRE
         shell: pwsh
         run: ./scripts/fetch-temurin.ps1
@@ -92,9 +96,10 @@ jobs:
       - name: Publish GitHub Release
         shell: pwsh
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "\${{ steps.package.outputs.release_tag }}"
-          $title = "\${{ steps.package.outputs.release_title }}"
-          $zip = "dist/\${{ steps.package.outputs.zip_name }}"
-          gh release create $tag $zip "$zip.sha256" "dist/manifest.json" "dist/build-info.json" "dist/SHA256SUMS.txt" --title $title --notes "Automated portable Windows x64 package. Morphe and Temurin versions are recorded in build-info.json. The updater verifies SHA-256 before installing either component." --target $env:GITHUB_SHA
+          $tag = "${{ steps.package.outputs.release_tag }}"
+          $title = "${{ steps.package.outputs.release_title }}"
+          $zip = "dist/${{ steps.package.outputs.zip_name }}"
+          $source = "dist/${{ steps.package.outputs.source_zip_name }}"
+          gh release create $tag $zip "$zip.sha256" $source "$source.sha256" "dist/manifest.json" "dist/build-info.json" "dist/SHA256SUMS.txt" --title $title --notes "Automated unofficial portable Windows x64 package. The Corresponding Source archive, Morphe/Temurin versions, and SHA-256 checksums are included in this release." --target $env:GITHUB_SHA
