@@ -139,7 +139,6 @@ foreach ($dep in $dependencies) {
 
     Invoke-WebRequest -Uri $jarUrl -OutFile $jarPath -Headers @{ "User-Agent" = "PortableDistributionBuilder" }
 
-    $actual = (Get-FileHash $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $expected = switch ($dep.artifact) {
         "skiko-awt-runtime-windows-x64" { $embeddedSkikoRuntimeHash }
         "skiko-awt" { $embeddedSkikoAwtHash }
@@ -149,11 +148,14 @@ foreach ($dep in $dependencies) {
         "oshi-common" { $embeddedOshiCommonHash }
         default { throw "No trusted bootstrap checksum is defined for $($dep.artifact)." }
     }
+
+    $actual = (Get-FileHash $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $expected.ToLowerInvariant()) {
         Remove-Item $jarPath -Force
         throw "SHA-256 mismatch for $name. Expected $expected, got $actual."
     }
 }
+
 
 $manifest = [ordered]@{
     schema = 1
