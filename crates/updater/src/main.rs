@@ -640,15 +640,20 @@ impl Drop for UpdaterMutex {
     }
 }
 
+fn updater_mutex_name(root: &Path) -> String {
+    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let normalized = canonical.to_string_lossy().to_ascii_lowercase();
+    let digest = Sha256::digest(normalized.as_bytes());
+    format!("Local\\PortableDesktopDistributionUpdater-{}", &hex::encode(digest)[..24])
+}
+
 #[cfg(windows)]
-fn acquire_updater_mutex() -> Result<Option<UpdaterMutex>> {
+fn acquire_updater_mutex(root: &Path) -> Result<Option<UpdaterMutex>> {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, SetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
 
-    let name: Vec<u16> = "Local\\PortableDesktopDistributionUpdater"
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let name = updater_mutex_name(root);
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
     unsafe { SetLastError(0) };
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if handle.is_null() {
@@ -667,7 +672,7 @@ fn acquire_updater_mutex() -> Result<Option<UpdaterMutex>> {
 }
 
 #[cfg(not(windows))]
-fn acquire_updater_mutex() -> Result<Option<()>> {
+fn acquire_updater_mutex(_root: &Path) -> Result<Option<()>> {
     Ok(Some(()))
 }
 
@@ -704,7 +709,7 @@ fn record_update_check(root: &Path) -> Result<()> {
 
 fn run_update(force: bool) -> Result<()> {
     let root = root()?;
-    let _mutex = match acquire_updater_mutex()? {
+    let _mutex = match acquire_updater_mutex(&root)? {
         Some(guard) => guard,
         None => {
             append_log(&root, "Another updater instance is already running.");
@@ -799,6 +804,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updater_mutex_is_scoped_to_installation_directory() {
+        let one = std::env::temp_dir().join("portable-distribution-one");
+        let two = std::env::temp_dir().join("portable-distribution-two");
+        assert_ne!(updater_mutex_name(&one), updater_mutex_name(&two));
+    }
 
     #[test]
     fn version_comparison_handles_java_build_numbers() {

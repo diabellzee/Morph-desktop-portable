@@ -138,11 +138,24 @@ fn run() -> Result<ExitCode, (String, u8)> {
     std::fs::create_dir_all(&data)
         .map_err(|e| (format!("Cannot create portable data directory:\n{e}"), 6))?;
 
+    let java_bin = javaw
+        .parent()
+        .ok_or_else(|| ("Cannot determine the bundled Java bin directory.".to_owned(), 7))?;
+    let java_home = java_bin
+        .parent()
+        .ok_or_else(|| ("Cannot determine the bundled JAVA_HOME directory.".to_owned(), 7))?;
+    let mut path_entries = vec![java_bin.to_path_buf()];
+    path_entries.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+    let process_path = env::join_paths(path_entries)
+        .map_err(|e| (format!("Cannot construct the bundled Java PATH:\n{e}"), 7))?;
+
     let mut child = Command::new(&javaw)
         .arg("-jar")
         .arg(&jar)
         .args(env::args_os().skip(1))
         .env("MORPHE_DATA_DIR", &data)
+        .env("JAVA_HOME", java_home)
+        .env("PATH", process_path)
         .current_dir(&root)
         .spawn()
         .map_err(|e| (format!("Unable to start the bundled Java runtime:\n{e}"), 7))?;
@@ -154,8 +167,9 @@ fn run() -> Result<ExitCode, (String, u8)> {
         )
     })?;
 
-    // Updating is deliberately outside the startup path. Wait for the helper before
-    // exiting so a rapid second launch cannot race with an in-progress file switch.
+    // The updater is detached so closing the application is never delayed by
+    // network access. It stages verified versions and atomically switches current.txt;
+    // existing version directories are retained for processes that already use them.
     let updater = root.join("PortableUpdater.exe");
     if updater.is_file() {
         #[cfg(windows)]
@@ -166,9 +180,7 @@ fn run() -> Result<ExitCode, (String, u8)> {
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
-        if let Ok(mut updater_process) = command.spawn() {
-            let _ = updater_process.wait();
-        }
+        let _ = command.spawn();
     }
 
     Ok(ExitCode::from(
