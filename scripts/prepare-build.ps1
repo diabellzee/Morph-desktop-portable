@@ -76,7 +76,11 @@ $morpheSha = ([string]$morpheAsset.digest -replace '^sha256:', '').ToLowerInvari
 $jreSha = ([string]$temurinPackage.checksum).ToLowerInvariant()
 $tagJava = $javaVersion -replace '[^A-Za-z0-9.+-]', '-'
 $tagMorphe = [string]$morpheRelease.tag_name -replace '[^A-Za-z0-9.+-]', '-'
-$wrapperRevision = if ($env:GITHUB_SHA -match '^[0-9a-fA-F]{40,64}
+$wrapperRevision = "local"
+if ($env:GITHUB_SHA -and ($env:GITHUB_SHA.Length -eq 40 -or $env:GITHUB_SHA.Length -eq 64)) {
+    $wrapperRevision = $env:GITHUB_SHA.Substring(0, 12).ToLowerInvariant()
+}
+$releaseTag = "portable-$tagMorphe-temurin-$tagJava-wrapper-$portableVersion-$wrapperRevision"
 
 $metadata = [ordered]@{
     schema = 2
