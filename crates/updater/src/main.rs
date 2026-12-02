@@ -53,7 +53,7 @@ struct Manifest {
     jre: JrePackage,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct MorphePackage {
     version: String,
@@ -63,7 +63,7 @@ struct MorphePackage {
     size_bytes: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct JrePackage {
     distribution: String,
@@ -964,8 +964,16 @@ fn run_update(mode: UpdateMode) -> Result<()> {
         }
     }
 
-    let target_app = install_morphe(&client, &root, &manifest.morphe)?;
-    let target_runtime = install_jre(&client, &root, &manifest.jre)?;
+    let target_app = if app_update || mode != UpdateMode::Background {
+        install_morphe(&client, &root, &manifest.morphe)?
+    } else {
+        root.join("app").join(&current.app)
+    };
+    let target_runtime = if jre_update || mode != UpdateMode::Background {
+        install_jre(&client, &root, &manifest.jre)?
+    } else {
+        root.join("runtime").join(&current.runtime)
+    };
 
     if mode == UpdateMode::Background {
         if app_update || jre_update {
