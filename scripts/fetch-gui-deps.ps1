@@ -185,7 +185,17 @@ $hashValues = @(
     $embeddedOshiCommonHash
 )
 foreach ($hash in $hashValues) {
-    if ($hash -notmatch '^[0-9a-fA-F]{64}
+    if ($hash -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "Morphe JAR reported an invalid GUI dependency SHA-256."
+    }
+}
+
+if ($embeddedJnaVersion -ne $jnaVersion) {
+    throw "Upstream JNA version mismatch: libs.versions.toml=$jnaVersion, Morphe bootstrap=$embeddedJnaVersion"
+}
+if ($embeddedOshiVersion -ne $oshiVersion) {
+    throw "Upstream OSHI version mismatch: libs.versions.toml=$oshiVersion, Morphe bootstrap=$embeddedOshiVersion"
+}
 
 $dependencies = @(
     @{ group = "org.jetbrains.skiko"; artifact = "skiko-awt-runtime-windows-x64"; version = $skikoVersion },
