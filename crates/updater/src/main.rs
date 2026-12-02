@@ -434,16 +434,6 @@ fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
-fn should_install(target: &str, current: &str, component: &str) -> Result<bool> {
-    match compare_versions(target, current) {
-        std::cmp::Ordering::Less => {
-            bail!("refusing to downgrade {component} from {current} to {target}")
-        }
-        std::cmp::Ordering::Equal => Ok(target != current),
-        std::cmp::Ordering::Greater => Ok(true),
-    }
-}
-
 fn quarantine_version_dir(parent: &Path, version: &str, kind: &str) -> Result<()> {
     let source = parent.join(version);
     if !source.exists() {
