@@ -15,7 +15,7 @@ use std::{
 use zip::ZipArchive;
 
 const MANIFEST_URL: &str =
-    "https://github.com/diabellzee/Morphe-desktop-portable/releases/latest/download/manifest.json";
+    "https://github.com/diabellzee/Morph-desktop-portable/releases/latest/download/manifest.json";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_JAR_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_JRE_ARCHIVE_BYTES: u64 = 220 * 1024 * 1024;

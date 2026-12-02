@@ -42,7 +42,7 @@ Updates are installed after the application closes and are used on the next laun
 
 ## Automated releases
 
-GitHub Actions checks upstream stable Morphe releases and the latest compatible Temurin Windows x64 JRE once per day. It publishes a new portable release only when the Morphe version, JRE version, or wrapper version changes (or when manually forced).
+GitHub Actions checks upstream stable Morphe releases and the latest compatible Temurin Windows x64 JRE once per day. It publishes a new portable release only when the Morphe version, JRE version, portable version, or wrapper source revision changes (or when manually forced).
 
 The release contains:
 - Portable-Desktop-...-win-x64.zip
@@ -52,7 +52,7 @@ The release contains:
 
 The public updater manifest URL is:
 
-    https://github.com/diabellzee/Morphe-desktop-portable/releases/latest/download/manifest.json
+    https://github.com/diabellzee/Morph-desktop-portable/releases/latest/download/manifest.json
 
 To force a package rebuild, run Actions → Portable Release → Run workflow and set force=true. The updater can also be run manually with `PortableUpdater.exe --force` to bypass its six-hour automatic check interval.
 

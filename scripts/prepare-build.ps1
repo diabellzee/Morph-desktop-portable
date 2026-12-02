@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$repository = "diabellzee/Morphe-desktop-portable"
+$repository = "diabellzee/Morph-desktop-portable"
 $morpheRepository = "MorpheApp/morphe-desktop"
 $configuredJavaMajor = [int](Get-Content "java-major.txt" -Raw).Trim()
 
