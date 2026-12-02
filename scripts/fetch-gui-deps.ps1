@@ -56,6 +56,12 @@ import java.nio.file.Path;
 import java.util.Map;
 
 public class ReadBootstrapConstants {
+    private static String field(Class<?> type, String name) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return String.valueOf(field.get(null));
+    }
+
     public static void main(String[] args) throws Exception {
         URL jar = Path.of(args[0]).toUri().toURL();
         try (URLClassLoader loader = new URLClassLoader(
@@ -66,23 +72,21 @@ public class ReadBootstrapConstants {
                     true,
                     loader);
 
-            Field versionField = type.getDeclaredField("SKIKO_VERSION");
-            versionField.setAccessible(true);
-            String version = (String) versionField.get(null);
-
-            Field hashesField = type.getDeclaredField("SKIKO_HASHES");
-            hashesField.setAccessible(true);
+            Field skikoHashesField = type.getDeclaredField("SKIKO_HASHES");
+            skikoHashesField.setAccessible(true);
             @SuppressWarnings("unchecked")
-            Map<String, String> hashes = (Map<String, String>) hashesField.get(null);
+            Map<String, String> skikoHashes =
+                    (Map<String, String>) skikoHashesField.get(null);
 
-            String windowsHash = hashes.get("windows-x64");
-            if (windowsHash == null) {
-                throw new IllegalStateException(
-                        "BootstrapConstants has no windows-x64 Skiko hash.");
-            }
-
-            System.out.println(version);
-            System.out.println(windowsHash);
+            System.out.println(field(type, "SKIKO_VERSION"));
+            System.out.println(skikoHashes.get("windows-x64"));
+            System.out.println(field(type, "SKIKO_AWT_HASH"));
+            System.out.println(field(type, "JNA_VERSION"));
+            System.out.println(field(type, "JNA_HASH"));
+            System.out.println(field(type, "JNA_PLATFORM_HASH"));
+            System.out.println(field(type, "OSHI_VERSION"));
+            System.out.println(field(type, "OSHI_CORE_HASH"));
+            System.out.println(field(type, "OSHI_COMMON_HASH"));
         }
     }
 }
@@ -94,19 +98,164 @@ if ($LASTEXITCODE -ne 0) {
     throw "Could not resolve Skiko metadata from the verified Morphe JAR: $probeOutput"
 }
 $probeLines = $probeOutput.Trim().Split([Environment]::NewLine)
-if ($probeLines.Count -lt 2) {
+if ($probeLines.Count -lt 9) {
     Remove-Item $probe -Force -ErrorAction SilentlyContinue
-    throw "Morphe BootstrapConstants probe returned incomplete Skiko metadata."
+    throw "Morphe BootstrapConstants probe returned incomplete GUI dependency metadata."
 }
 $skikoVersion = $probeLines[0].Trim()
-$embeddedSkikoHash = $probeLines[1].Trim()
+$embeddedSkikoRuntimeHash = $probeLines[1].Trim()
+$embeddedSkikoAwtHash = $probeLines[2].Trim()
+$embeddedJnaVersion = $probeLines[3].Trim()
+$embeddedJnaHash = $probeLines[4].Trim()
+$embeddedJnaPlatformHash = $probeLines[5].Trim()
+$embeddedOshiVersion = $probeLines[6].Trim()
+$embeddedOshiCoreHash = $probeLines[7].Trim()
+$embeddedOshiCommonHash = $probeLines[8].Trim()
 Remove-Item $probe -Force
 
-if ($skikoVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$') {
-    throw "Morphe JAR reported an invalid Skiko version: $skikoVersion"
+$versionValues = @($skikoVersion, $embeddedJnaVersion, $embeddedOshiVersion)
+foreach ($version in $versionValues) {
+    if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?
+
+$dependencies = @(
+    @{ group = "org.jetbrains.skiko"; artifact = "skiko-awt-runtime-windows-x64"; version = $skikoVersion },
+    @{ group = "org.jetbrains.skiko"; artifact = "skiko-awt"; version = $skikoVersion },
+    @{ group = "net.java.dev.jna"; artifact = "jna"; version = $jnaVersion },
+    @{ group = "net.java.dev.jna"; artifact = "jna-platform"; version = $jnaVersion },
+    @{ group = "com.github.oshi"; artifact = "oshi-core"; version = $oshiVersion },
+    @{ group = "com.github.oshi"; artifact = "oshi-common"; version = $oshiVersion }
+)
+
+$target = Join-Path (Resolve-Path ".").Path "build/gui-libs"
+if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $target | Out-Null
+
+foreach ($dep in $dependencies) {
+    $groupPath = $dep.group.Replace(".", "/")
+    $base = "https://repo.maven.apache.org/maven2/$groupPath/$($dep.artifact)/$($dep.version)"
+    $name = "$($dep.artifact)-$($dep.version).jar"
+    $jarUrl = "$base/$name"
+    $jarPath = Join-Path $target $name
+
+    Invoke-WebRequest -Uri $jarUrl -OutFile $jarPath -Headers @{ "User-Agent" = "PortableDistributionBuilder" }
+
+    $actual = (Get-FileHash $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expected = switch ($dep.artifact) {
+        "skiko-awt-runtime-windows-x64" { $embeddedSkikoRuntimeHash }
+        "skiko-awt" { $embeddedSkikoAwtHash }
+        "jna" { $embeddedJnaHash }
+        "jna-platform" { $embeddedJnaPlatformHash }
+        "oshi-core" { $embeddedOshiCoreHash }
+        "oshi-common" { $embeddedOshiCommonHash }
+        default { throw "No trusted bootstrap checksum is defined for $($dep.artifact)." }
+    }
+    if ($actual -ne $expected.ToLowerInvariant()) {
+        Remove-Item $jarPath -Force
+        throw "SHA-256 mismatch for $name. Expected $expected, got $actual."
+    }
 }
-if ($embeddedSkikoHash -notmatch '^[0-9a-fA-F]{64}$') {
-    throw "Morphe JAR reported an invalid Windows x64 Skiko SHA-256."
+
+$manifest = [ordered]@{
+    schema = 1
+    upstreamTag = $tag
+    composeVersion = $composeVersion
+    skikoVersion = $skikoVersion
+    jnaVersion = $jnaVersion
+    oshiVersion = $oshiVersion
+    files = @(Get-ChildItem $target -Filter "*.jar" -File | ForEach-Object {
+        [ordered]@{
+            name = $_.Name
+            sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            sizeBytes = [long]$_.Length
+        }
+    })
+}
+$manifest | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $target "manifest.json") -Encoding utf8
+Write-Host "Prepared $($dependencies.Count) verified local GUI dependencies in $target."
+) {
+        throw "Morphe JAR reported an invalid GUI dependency version: $version"
+    }
+}
+$hashValues = @(
+    $embeddedSkikoRuntimeHash,
+    $embeddedSkikoAwtHash,
+    $embeddedJnaHash,
+    $embeddedJnaPlatformHash,
+    $embeddedOshiCoreHash,
+    $embeddedOshiCommonHash
+)
+foreach ($hash in $hashValues) {
+    if ($hash -notmatch '^[0-9a-fA-F]{64}
+
+$dependencies = @(
+    @{ group = "org.jetbrains.skiko"; artifact = "skiko-awt-runtime-windows-x64"; version = $skikoVersion },
+    @{ group = "org.jetbrains.skiko"; artifact = "skiko-awt"; version = $skikoVersion },
+    @{ group = "net.java.dev.jna"; artifact = "jna"; version = $jnaVersion },
+    @{ group = "net.java.dev.jna"; artifact = "jna-platform"; version = $jnaVersion },
+    @{ group = "com.github.oshi"; artifact = "oshi-core"; version = $oshiVersion },
+    @{ group = "com.github.oshi"; artifact = "oshi-common"; version = $oshiVersion }
+)
+
+$target = Join-Path (Resolve-Path ".").Path "build/gui-libs"
+if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $target | Out-Null
+
+foreach ($dep in $dependencies) {
+    $groupPath = $dep.group.Replace(".", "/")
+    $base = "https://repo.maven.apache.org/maven2/$groupPath/$($dep.artifact)/$($dep.version)"
+    $name = "$($dep.artifact)-$($dep.version).jar"
+    $jarUrl = "$base/$name"
+    $hashUrl = "$jarUrl.sha256"
+    $jarPath = Join-Path $target $name
+
+    Invoke-WebRequest -Uri $jarUrl -OutFile $jarPath -Headers @{ "User-Agent" = "PortableDistributionBuilder" }
+
+    $expected = (Invoke-WebRequest -Uri $hashUrl -Headers @{ "User-Agent" = "PortableDistributionBuilder" }).Content.Trim().Split()[0].ToLowerInvariant()
+    if ($expected -notmatch "^[0-9a-f]{64}$") {
+        Remove-Item $jarPath -Force
+        throw "Maven Central did not return a valid SHA-256 for $name."
+    }
+
+    $actual = (Get-FileHash $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $expected) {
+        Remove-Item $jarPath -Force
+        throw "SHA-256 mismatch for $name. Expected $expected, got $actual."
+    }
+
+    if ($dep.artifact -eq "skiko-awt-runtime-windows-x64" -and
+        $actual -ne $embeddedSkikoHash.ToLowerInvariant()) {
+        Remove-Item $jarPath -Force
+        throw "Skiko SHA-256 does not match the verified Morphe JAR bootstrap metadata. Expected $embeddedSkikoHash, got $actual."
+    }
+}
+
+$manifest = [ordered]@{
+    schema = 1
+    upstreamTag = $tag
+    composeVersion = $composeVersion
+    skikoVersion = $skikoVersion
+    jnaVersion = $jnaVersion
+    oshiVersion = $oshiVersion
+    files = @(Get-ChildItem $target -Filter "*.jar" -File | ForEach-Object {
+        [ordered]@{
+            name = $_.Name
+            sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            sizeBytes = [long]$_.Length
+        }
+    })
+}
+$manifest | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $target "manifest.json") -Encoding utf8
+Write-Host "Prepared $($dependencies.Count) verified local GUI dependencies in $target."
+) {
+        throw "Morphe JAR reported an invalid GUI dependency SHA-256."
+    }
+}
+
+if ($embeddedJnaVersion -ne $jnaVersion) {
+    throw "Upstream JNA version mismatch: libs.versions.toml=$jnaVersion, Morphe bootstrap=$embeddedJnaVersion"
+}
+if ($embeddedOshiVersion -ne $oshiVersion) {
+    throw "Upstream OSHI version mismatch: libs.versions.toml=$oshiVersion, Morphe bootstrap=$embeddedOshiVersion"
 }
 
 $dependencies = @(
