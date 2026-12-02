@@ -191,6 +191,21 @@ fn run() -> Result<ExitCode, (String, u8)> {
         child_command.arg("-jar").arg(&jar).args(args);
     }
 
+    // Start the updater in the background before launching Morphe. It never
+    // blocks application startup and only stages newer versions; activation is
+    // deferred until the finalizer runs after Morphe exits.
+    let updater = root.join("PortableUpdater.exe");
+    if updater.is_file() {
+        #[cfg(windows)]
+        use std::os::windows::process::CommandExt;
+
+        let mut command = Command::new(&updater);
+        command.arg("--background").current_dir(&root);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let _ = command.spawn();
+    }
+
     let mut child = child_command
         .env("MORPHE_DATA_DIR", &data)
         .env("JAVA_HOME", java_home)
@@ -215,7 +230,7 @@ fn run() -> Result<ExitCode, (String, u8)> {
         use std::os::windows::process::CommandExt;
 
         let mut command = Command::new(updater);
-        command.arg("--update").current_dir(&root);
+        command.arg("--finalize").current_dir(&root);
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
