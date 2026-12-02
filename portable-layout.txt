@@ -12,6 +12,7 @@ PortableDesktop/
 │       ├── bin/java.exe
 │       └── legal/
 ├── data/                       # Persistent user data; never replaced
+├── licenses/Wrapper-MIT-LICENSE.txt # MIT license for the Rust wrapper
 ├── manifest.json               # Manifest snapshot included in package
 └── licenses/
     ├── Morphe-GPL-3.0.txt
