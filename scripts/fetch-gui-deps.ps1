@@ -15,7 +15,7 @@ function Get-TomlVersion([string]$name, [string]$content) {
 $composeVersion = Get-TomlVersion "compose" $versionsToml
 $jnaVersion = Get-TomlVersion "jna" $versionsToml
 $oshiVersion = Get-TomlVersion "oshi" $versionsToml
-$skikoPomUrl = "https://repo1.maven.org/maven2/org/jetbrains/compose/desktop/desktop-jvm-windows-x64/$composeVersion/desktop-jvm-windows-x64-$composeVersion.pom"
+$skikoPomUrl = "https://repo.maven.apache.org/maven2/org/jetbrains/compose/desktop/desktop-jvm-windows-x64/$composeVersion/desktop-jvm-windows-x64-$composeVersion.pom"
 $skikoPom = Invoke-RestMethod -Uri $skikoPomUrl -Headers @{ "User-Agent" = "PortableDistributionBuilder" }
 $skikoMatch = [regex]::Match($skikoPom, "(?s)<artifactId>skiko-awt-runtime-windows-x64</artifactId>\s*<version>([^<]+)</version>")
 if (-not $skikoMatch.Success) { throw "Could not resolve the Windows x64 Skiko runtime version." }
@@ -36,7 +36,7 @@ New-Item -ItemType Directory -Force -Path $target | Out-Null
 
 foreach ($dep in $dependencies) {
     $groupPath = $dep.group.Replace(".", "/")
-    $base = "https://repo1.maven.org/maven2/$groupPath/$($dep.artifact)/$($dep.version)"
+    $base = "https://repo.maven.apache.org/maven2/$groupPath/$($dep.artifact)/$($dep.version)"
     $name = "$($dep.artifact)-$($dep.version).jar"
     $jarUrl = "$base/$name"
     $hashUrl = "$jarUrl.sha256"
