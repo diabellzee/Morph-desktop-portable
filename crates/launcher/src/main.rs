@@ -2,6 +2,7 @@
 
 use std::{
     env,
+    fs,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
@@ -102,6 +103,24 @@ fn portable_root() -> Option<PathBuf> {
     env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }
 
+fn local_gui_runtime_is_available(root: &Path) -> bool {
+    let libs = root.join("gui-libs");
+    if !libs.is_dir() { return false; }
+    let required = [
+        "skiko-awt-runtime-windows-x64-", "skiko-awt-", "jna-",
+        "jna-platform-", "oshi-core-", "oshi-common-",
+    ];
+    required.iter().all(|prefix| {
+        fs::read_dir(&libs).ok().into_iter().flatten()
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry.path().is_file()
+                    && entry.file_name().to_string_lossy().starts_with(prefix)
+                    && entry.path().extension().is_some_and(|ext| ext == "jar")
+            })
+    })
+}
+
 fn run() -> Result<ExitCode, (String, u8)> {
     let root = portable_root().ok_or_else(|| {
         (
@@ -155,10 +174,24 @@ fn run() -> Result<ExitCode, (String, u8)> {
     let process_path = env::join_paths(path_entries)
         .map_err(|e| (format!("Cannot construct the bundled Java PATH:\n{e}"), 7))?;
 
-    let mut child = Command::new(&javaw)
-        .arg("-jar")
-        .arg(&jar)
-        .args(env::args_os().skip(1))
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let gui_local = args.is_empty() && local_gui_runtime_is_available(&root);
+
+    let mut child_command = Command::new(&javaw);
+    if gui_local {
+        // Keep upstream GUI/patcher code intact, but bypass its network bootstrap
+        // when the verified Windows GUI runtime is bundled with this distribution.
+        let classpath = format!("{};{}\\*", jar.display(), root.join("gui-libs").display());
+        child_command
+            .arg("-cp")
+            .arg(classpath)
+            .arg("app.morphe.MorpheLauncherKt")
+            .arg("--internal-gui-subprocess");
+    } else {
+        child_command.arg("-jar").arg(&jar).args(args);
+    }
+
+    let mut child = child_command
         .env("MORPHE_DATA_DIR", &data)
         .env("JAVA_HOME", java_home)
         .env("PATH", process_path)

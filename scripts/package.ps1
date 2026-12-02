@@ -8,6 +8,19 @@ if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory -Force -Path "$stage/app/$($metadata.morphe.version)", "$stage/runtime/$($metadata.jre.version)", "$stage/data", "$stage/licenses" | Out-Null
 
 Copy-Item "build/app/morphe-desktop.jar" "$stage/app/$($metadata.morphe.version)/morphe-desktop.jar"
+
+$guiLibs = Join-Path (Resolve-Path ".").Path "build/gui-libs"
+if (-not (Test-Path $guiLibs -PathType Container)) {
+    throw "Verified local GUI runtime was not prepared: $guiLibs"
+}
+New-Item -ItemType Directory -Force -Path "$stage/gui-libs" | Out-Null
+Copy-Item -Path (Join-Path $guiLibs "*") -Destination "$stage/gui-libs" -Recurse -Force
+$requiredGuiPrefixes = @("skiko-awt-runtime-windows-x64-", "skiko-awt-", "jna-", "jna-platform-", "oshi-core-", "oshi-common-")
+foreach ($prefix in $requiredGuiPrefixes) {
+    if (-not (Get-ChildItem "$stage/gui-libs" -Filter "$prefix*.jar" -File)) {
+        throw "Packaged GUI runtime is missing a dependency beginning with $prefix"
+    }
+}
 Copy-Item "target/x86_64-pc-windows-msvc/release/PortableLauncher.exe" "$stage/PortableLauncher.exe"
 Copy-Item "target/x86_64-pc-windows-msvc/release/PortableUpdater.exe" "$stage/PortableUpdater.exe"
 

@@ -144,6 +144,10 @@ jobs:
         shell: pwsh
         run: ./scripts/fetch-source.ps1
 
+      - name: Prepare verified local GUI runtime
+        shell: pwsh
+        run: ./scripts/fetch-gui-deps.ps1
+
       - name: Fetch verified Temurin JRE
         shell: pwsh
         run: ./scripts/fetch-temurin.ps1

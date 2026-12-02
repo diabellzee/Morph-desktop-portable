@@ -365,6 +365,17 @@ fn should_install(target: &str, current: &str, component: &str) -> Result<bool> 
     }
 }
 
+fn quarantine_version_dir(parent: &Path, version: &str, kind: &str) -> Result<()> {
+    let source = parent.join(version);
+    if !source.exists() { return Ok(()); }
+    let quarantine = parent.join(format!(".broken-{kind}-{version}-{}", std::process::id()));
+    if quarantine.exists() { fs::remove_dir_all(&quarantine)?; }
+    fs::rename(&source, &quarantine).with_context(|| format!(
+        "cannot quarantine broken {kind} version directory {}", source.display()
+    ))?;
+    Ok(())
+}
+
 fn install_morphe(client: &Client, root: &Path, package: &MorphePackage) -> Result<PathBuf> {
     let app_root = root.join("app");
     fs::create_dir_all(&app_root)?;
@@ -376,16 +387,15 @@ fn install_morphe(client: &Client, root: &Path, package: &MorphePackage) -> Resu
         if actual.eq_ignore_ascii_case(&package.sha256) {
             return Ok(final_dir);
         }
-        bail!(
-            "existing Morphe JAR for {} failed SHA-256 verification",
-            package.version
-        );
-    }
-    if final_dir.exists() {
-        bail!(
-            "incomplete application version directory exists: {}",
-            final_dir.display()
-        );
+        append_log(root, &format!(
+            "Morphe {} is corrupt; quarantining it for self-healing.", package.version
+        ));
+        quarantine_version_dir(&app_root, &package.version, "app")?;
+    } else if final_dir.exists() {
+        append_log(root, &format!(
+            "Morphe {} is incomplete; quarantining it for self-healing.", package.version
+        ));
+        quarantine_version_dir(&app_root, &package.version, "app")?;
     }
 
     let staging = app_root.join(format!(
@@ -534,14 +544,21 @@ fn install_jre(client: &Client, root: &Path, package: &JrePackage) -> Result<Pat
     if final_dir.join("bin").join("javaw.exe").is_file()
         && final_dir.join("bin").join("java.exe").is_file()
     {
-        validate_java_home(&final_dir, package.major)?;
-        return Ok(final_dir);
-    }
-    if final_dir.exists() {
-        bail!(
-            "incomplete JRE version directory exists: {}",
-            final_dir.display()
-        );
+        match validate_java_home(&final_dir, package.major) {
+            Ok(()) => return Ok(final_dir),
+            Err(error) => {
+                append_log(root, &format!(
+                    "Temurin {} failed validation ({error:#}); quarantining it for self-healing.",
+                    package.version
+                ));
+                quarantine_version_dir(&runtime_root, &package.version, "runtime")?;
+            }
+        }
+    } else if final_dir.exists() {
+        append_log(root, &format!(
+            "Temurin {} is incomplete; quarantining it for self-healing.", package.version
+        ));
+        quarantine_version_dir(&runtime_root, &package.version, "runtime")?;
     }
 
     let staging = runtime_root.join(format!(
@@ -731,30 +748,33 @@ fn run_update(force: bool) -> Result<()> {
     let client = build_http_client()?;
     let manifest = fetch_manifest(&client)?;
     let current_state = read_state(&root.join("current.txt"));
-    let needs_repair = current_state.is_none();
     let current = current_state
         .or_else(|| read_state(&root.join("previous.txt")))
         .context("no valid current or previous version state was found")?;
+    let needs_repair = read_state(&root.join("current.txt")).is_none();
 
     let app_update = should_install(&manifest.morphe.version, &current.app, "Morphe")?;
     let jre_update = should_install(&manifest.jre.version, &current.runtime, "Temurin")?;
 
     if !app_update {
-        let active_jar = root
-            .join("app")
-            .join(&current.app)
-            .join("morphe-desktop.jar");
+        let active_jar = root.join("app").join(&current.app).join("morphe-desktop.jar");
         if !active_jar.is_file()
             || !sha256_file(&active_jar)?.eq_ignore_ascii_case(&manifest.morphe.sha256)
         {
-            bail!("active Morphe JAR is missing or does not match the latest release manifest");
+            append_log(&root, &format!(
+                "Active Morphe {} is missing or corrupt; self-healing from the verified release asset.",
+                current.app
+            ));
         }
     }
     if !jre_update {
-        validate_java_home(
-            &root.join("runtime").join(&current.runtime),
-            manifest.jre.major,
-        )?;
+        let active_runtime = root.join("runtime").join(&current.runtime);
+        if let Err(error) = validate_java_home(&active_runtime, manifest.jre.major) {
+            append_log(&root, &format!(
+                "Active Temurin {} failed validation ({error:#}); self-healing from the verified release asset.",
+                current.runtime
+            ));
+        }
     }
 
     let _app_dir = install_morphe(&client, &root, &manifest.morphe)?;
