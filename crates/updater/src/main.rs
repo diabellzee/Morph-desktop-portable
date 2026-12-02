@@ -166,7 +166,7 @@ fn validate_manifest(manifest: &Manifest) -> Result<()> {
     if manifest.jre.size_bytes == 0 || manifest.jre.size_bytes > MAX_JRE_ARCHIVE_BYTES {
         bail!("JRE archive size is outside the accepted range");
     }
-    if manifest.jre.distribution.to_ascii_lowercase() != "temurin"
+    if !manifest.jre.distribution.eq_ignore_ascii_case("temurin")
         || manifest.jre.major < 21
         || manifest.jre.architecture != "x64"
         || manifest.jre.os != "windows"
@@ -674,10 +674,7 @@ fn acquire_updater_mutex() -> Result<Option<()>> {
 fn update_check_due(root: &Path) -> Result<bool> {
     let marker = root.join("data").join("portable-updater-last-check.txt");
     let previous = match fs::read_to_string(marker) {
-        Ok(contents) => match contents.trim().parse::<u64>() {
-            Ok(timestamp) => timestamp,
-            Err(_) => 0,
-        },
+        Ok(contents) => contents.trim().parse::<u64>().unwrap_or_default(),
         Err(_) => 0,
     };
     let now = std::time::SystemTime::now()
@@ -792,10 +789,10 @@ fn run_update(force: bool) -> Result<()> {
 
 fn main() {
     let force = env::args_os().skip(1).any(|arg| arg == "--force");
-    if let Err(error) = run_update(force) {
-        if let Ok(root) = root() {
-            append_log(&root, &format!("Update failed: {error:#}"));
-        }
+    if let Err(error) = run_update(force)
+        && let Ok(root) = root()
+    {
+        append_log(&root, &format!("Update failed: {error:#}"));
     }
 }
 
