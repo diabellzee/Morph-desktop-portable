@@ -18,8 +18,32 @@ jobs:
     name: Windows x64 validation
     runs-on: windows-latest
     steps:
+      - name: Configure Git object format before checkout
+        shell: pwsh
+        run: |
+          $shaLength = $env:GITHUB_SHA.Length
+          $format = switch ($shaLength) {
+            40 { "sha1" }
+            64 { "sha256" }
+            default { throw "Unexpected Git object ID length: $shaLength" }
+          }
+          $configPath = Join-Path $env:RUNNER_TEMP "portable-gitconfig"
+          $env:GIT_CONFIG_GLOBAL = $configPath
+          git config --global init.defaultObjectFormat $format
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure Git object format." }
+          "GIT_CONFIG_GLOBAL=$configPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Configured Git object format $format for $shaLength-character commit IDs."
+
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Verify checkout object format
+        shell: pwsh
+        run: |
+          $expected = if ($env:GITHUB_SHA.Length -eq 64) { "sha256" } else { "sha1" }
+          $actual = (git rev-parse --show-object-format).Trim()
+          if ($actual -ne $expected) { throw "Git checkout uses $actual; expected $expected." }
+          Write-Host "Verified Git object format: $actual"
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
