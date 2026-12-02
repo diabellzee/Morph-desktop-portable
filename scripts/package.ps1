@@ -68,8 +68,9 @@ Portable Desktop distribution
 Launch PortableLauncher.exe. No installer or system-wide Java installation is required.
 
 The application JAR and Temurin runtime are versioned under app/ and runtime/.
-The portable updater checks for updates after the application exits and activates
-verified versions by atomically replacing current.txt. Your data/ directory is never
+The portable updater checks for updates when the application starts and again after it exits.
+It stages verified versions while the application is running, then activates them after exit
+by atomically replacing current.txt. Your data/ directory is never
 replaced by an application or runtime update.
 
 User data: data/
