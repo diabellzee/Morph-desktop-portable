@@ -26,7 +26,7 @@ The current.txt file is a small text pointer:
     app=2.5.0
     runtime=25.0.5+8
 
-The launcher uses only the Rust standard library plus a small Windows MessageBox call. It does not contain an HTTP client, JSON parser, ZIP extractor, or update logic.
+The launcher uses only the Rust standard library plus a small Windows MessageBox call. The Windows build statically links the MSVC C runtime to avoid requiring a separately installed Visual C++ Redistributable. It does not contain an HTTP client, JSON parser, ZIP extractor, or update logic.
 
 ## Update behavior
 
@@ -54,7 +54,7 @@ The public updater manifest URL is:
 
     https://github.com/diabellzee/Morphe-desktop-portable/releases/latest/download/manifest.json
 
-To force a package rebuild, run Actions → Portable Release → Run workflow and set force=true.
+To force a package rebuild, run Actions → Portable Release → Run workflow and set force=true. The updater can also be run manually with `PortableUpdater.exe --force` to bypass its six-hour automatic check interval.
 
 To release a new wrapper build, increment portable-version.txt.
 
@@ -82,6 +82,6 @@ Do not place the portable package in a location that requires administrator priv
 
 The Rust wrapper source is MIT-licensed; see LICENSE.
 
-The redistributed Morphe JAR remains under its upstream GPLv3 license and NOTICE. The package carries the upstream LICENSE and NOTICE files. The complete upstream source is available at https://github.com/MorpheApp/morphe-desktop. The bundled Temurin runtime retains the legal files supplied inside the upstream archive.
+The redistributed Morphe JAR remains under its upstream GPLv3 license and NOTICE. The package carries the upstream LICENSE and NOTICE files. The exact Corresponding Source revision for the bundled upstream release is linked in `licenses/UPSTREAM-SOURCES.txt`. The bundled Temurin runtime retains the legal files supplied inside the upstream archive.
 
 Review upstream branding and trademark notices before publishing binaries under a product name. This project does not include upstream logos or claim official status.

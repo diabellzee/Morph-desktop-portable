@@ -20,6 +20,10 @@ $javaHome = $javaw.Directory.Parent.FullName
 if (-not (Test-Path (Join-Path $javaHome "bin/java.exe"))) { throw "Temurin JRE is missing bin/java.exe." }
 Copy-Item -Path (Join-Path $javaHome "*") -Destination "$stage/runtime/$($metadata.jre.version)" -Recurse -Force
 if (-not (Test-Path "$stage/runtime/$($metadata.jre.version)/bin/javaw.exe")) { throw "Runtime packaging failed: javaw.exe is missing." }
+$javaCheck = & "$stage/runtime/$($metadata.jre.version)/bin/java.exe" -version 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -or $javaCheck -notmatch ('"' + $metadata.jre.major)) {
+    throw "Bundled Java runtime does not report the expected Java major $($metadata.jre.major)."
+}
 
 @("schema=1", "app=$($metadata.morphe.version)", "runtime=$($metadata.jre.version)") | Set-Content -Path "$stage/current.txt" -Encoding ascii
 $manifest = [ordered]@{ schema = 2; channel = "stable"; portableVersion = $portableVersion; morphe = $metadata.morphe; jre = $metadata.jre }

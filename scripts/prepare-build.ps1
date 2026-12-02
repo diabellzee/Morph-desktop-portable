@@ -75,7 +75,13 @@ if (-not $force) {
             $buildInfoPath = "build/previous-build-info.json"
             Invoke-WebRequest -Headers $headers -Uri $buildInfoAsset.browser_download_url -OutFile $buildInfoPath
             $previous = Get-Content $buildInfoPath -Raw | ConvertFrom-Json
-            $changed = ($previous.portableVersion -ne $portableVersion -or $previous.morphe.tag -ne $metadata.morphe.tag -or $previous.jre.version -ne $metadata.jre.version)
+            $changed = (
+                $previous.portableVersion -ne $portableVersion -or
+                $previous.morphe.tag -ne $metadata.morphe.tag -or
+                $previous.jre.version -ne $metadata.jre.version -or
+                $previous.morphe.sha256 -ne $metadata.morphe.sha256 -or
+                $previous.jre.sha256 -ne $metadata.jre.sha256
+            )
         }
     } catch {
         Write-Host "No previous portable release could be inspected; a first build will be created."

@@ -485,7 +485,21 @@ fn extract_zip_safely(archive_path: &Path, destination: &Path) -> Result<()> {
             .create_new(true)
             .open(&output)
             .with_context(|| format!("cannot create extracted file {}", output.display()))?;
-        let copied = std::io::copy(&mut entry, &mut output_file)?;
+        let mut copied = 0_u64;
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let count = entry.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            copied = copied
+                .checked_add(count as u64)
+                .context("expanded file size overflow")?;
+            if copied > declared_size || expanded - declared_size + copied > MAX_JRE_EXPANDED_BYTES {
+                bail!("JRE ZIP entry exceeded its declared or global expanded size");
+            }
+            output_file.write_all(&buffer[..count])?;
+        }
         if copied != declared_size {
             bail!("JRE ZIP entry size did not match its directory metadata");
         }
@@ -632,31 +646,38 @@ fn acquire_updater_mutex() -> Result<Option<()>> {
 }
 
 
-fn claim_update_check_window(root: &Path) -> Result<bool> {
+fn update_check_due(root: &Path) -> Result<bool> {
+    let marker = root.join("data").join("portable-updater-last-check.txt");
+    let previous = match fs::read_to_string(marker) {
+        Ok(contents) => match contents.trim().parse::<u64>() {
+            Ok(timestamp) => timestamp,
+            Err(_) => 0,
+        },
+        Err(_) => 0,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default();
+    Ok(now.saturating_sub(previous) >= UPDATE_CHECK_INTERVAL_SECS)
+}
+
+fn record_update_check(root: &Path) -> Result<()> {
     let data = root.join("data");
     fs::create_dir_all(&data)?;
     let marker = data.join("portable-updater-last-check.txt");
+    let temporary = data.join(format!(".last-check-{}.tmp", std::process::id()));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or_default();
 
-    if let Ok(contents) = fs::read_to_string(&marker) {
-        if let Ok(previous) = contents.trim().parse::<u64>() {
-            if now.saturating_sub(previous) < UPDATE_CHECK_INTERVAL_SECS {
-                return Ok(false);
-            }
-        }
-    }
-
-    let temporary = data.join(format!(".last-check-{}.tmp", std::process::id()));
     {
         let mut file = File::create(&temporary)?;
         writeln!(file, "{now}")?;
         file.sync_all()?;
     }
-    atomic_replace(&temporary, &marker)?;
-    Ok(true)
+    atomic_replace(&temporary, &marker)
 }
 
 fn prune_version_directories(
@@ -690,7 +711,7 @@ fn prune_version_directories(
     Ok(())
 }
 
-fn run_update() -> Result<()> {
+fn run_update(force: bool) -> Result<()> {
     let root = root()?;
     let _mutex = match acquire_updater_mutex()? {
         Some(guard) => guard,
@@ -700,7 +721,7 @@ fn run_update() -> Result<()> {
         }
     };
 
-    if !claim_update_check_window(&root)? {
+    if !force && !update_check_due(&root)? {
         append_log(&root, "Skipped update check; the six-hour interval has not elapsed.");
         return Ok(());
     }
@@ -762,11 +783,13 @@ fn run_update() -> Result<()> {
     let previous = read_state(&root.join("previous.txt")).unwrap_or(current);
     prune_version_directories(&root, "app", &manifest.morphe.version, &previous.app)?;
     prune_version_directories(&root, "runtime", &manifest.jre.version, &previous.runtime)?;
+    record_update_check(&root)?;
     Ok(())
 }
 
 fn main() {
-    if let Err(error) = run_update() {
+    let force = env::args_os().skip(1).any(|arg| arg == "--force");
+    if let Err(error) = run_update(force) {
         if let Ok(root) = root() {
             append_log(&root, &format!("Update failed: {error:#}"));
         }

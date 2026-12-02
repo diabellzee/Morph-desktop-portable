@@ -51,9 +51,25 @@ fn read_state(path: &Path) -> Option<ActiveVersions> {
     })
 }
 
+fn state_is_usable(root: &Path, state: &ActiveVersions) -> bool {
+    root.join("app")
+        .join(&state.app)
+        .join("morphe-desktop.jar")
+        .is_file()
+        && root.join("runtime")
+            .join(&state.runtime)
+            .join("bin")
+            .join("javaw.exe")
+            .is_file()
+}
+
 fn active_state(root: &Path) -> Option<ActiveVersions> {
     read_state(&root.join("current.txt"))
-        .or_else(|| read_state(&root.join("previous.txt")))
+        .filter(|state| state_is_usable(root, state))
+        .or_else(|| {
+            read_state(&root.join("previous.txt"))
+                .filter(|state| state_is_usable(root, state))
+        })
 }
 
 #[cfg(windows)]

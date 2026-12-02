@@ -54,6 +54,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Resolve source metadata for this build
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FORCE_BUILD: ${{ inputs.force }}
+        run: ./scripts/prepare-build.ps1
+
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
