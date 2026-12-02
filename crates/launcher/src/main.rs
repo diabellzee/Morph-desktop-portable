@@ -1,8 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::{
-    env,
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
@@ -105,13 +104,22 @@ fn portable_root() -> Option<PathBuf> {
 
 fn local_gui_runtime_is_available(root: &Path) -> bool {
     let libs = root.join("gui-libs");
-    if !libs.is_dir() { return false; }
+    if !libs.is_dir() {
+        return false;
+    }
     let required = [
-        "skiko-awt-runtime-windows-x64-", "skiko-awt-", "jna-",
-        "jna-platform-", "oshi-core-", "oshi-common-",
+        "skiko-awt-runtime-windows-x64-",
+        "skiko-awt-",
+        "jna-",
+        "jna-platform-",
+        "oshi-core-",
+        "oshi-common-",
     ];
     required.iter().all(|prefix| {
-        fs::read_dir(&libs).ok().into_iter().flatten()
+        fs::read_dir(&libs)
+            .ok()
+            .into_iter()
+            .flatten()
             .filter_map(Result::ok)
             .any(|entry| {
                 entry.path().is_file()
