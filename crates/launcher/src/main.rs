@@ -56,7 +56,8 @@ fn state_is_usable(root: &Path, state: &ActiveVersions) -> bool {
         .join(&state.app)
         .join("morphe-desktop.jar")
         .is_file()
-        && root.join("runtime")
+        && root
+            .join("runtime")
             .join(&state.runtime)
             .join("bin")
             .join("javaw.exe")
@@ -67,14 +68,13 @@ fn active_state(root: &Path) -> Option<ActiveVersions> {
     read_state(&root.join("current.txt"))
         .filter(|state| state_is_usable(root, state))
         .or_else(|| {
-            read_state(&root.join("previous.txt"))
-                .filter(|state| state_is_usable(root, state))
+            read_state(&root.join("previous.txt")).filter(|state| state_is_usable(root, state))
         })
 }
 
 #[cfg(windows)]
 fn show_error(message: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
     let title: Vec<u16> = "Portable Desktop".encode_utf16().chain([0]).collect();
     let body: Vec<u16> = message.encode_utf16().chain([0]).collect();
@@ -103,11 +103,19 @@ fn portable_root() -> Option<PathBuf> {
 }
 
 fn run() -> Result<ExitCode, (String, u8)> {
-    let root = portable_root()
-        .ok_or_else(|| ("Cannot determine the portable application directory.".to_owned(), 2))?;
+    let root = portable_root().ok_or_else(|| {
+        (
+            "Cannot determine the portable application directory.".to_owned(),
+            2,
+        )
+    })?;
 
-    let versions = active_state(&root)
-        .ok_or_else(|| ("Portable version state is missing or invalid.".to_owned(), 3))?;
+    let versions = active_state(&root).ok_or_else(|| {
+        (
+            "Portable version state is missing or invalid.".to_owned(),
+            3,
+        )
+    })?;
 
     let javaw = root
         .join("runtime")
@@ -139,9 +147,12 @@ fn run() -> Result<ExitCode, (String, u8)> {
         .spawn()
         .map_err(|e| (format!("Unable to start the bundled Java runtime:\n{e}"), 7))?;
 
-    let status = child
-        .wait()
-        .map_err(|e| (format!("Unable to wait for the application process:\n{e}"), 8))?;
+    let status = child.wait().map_err(|e| {
+        (
+            format!("Unable to wait for the application process:\n{e}"),
+            8,
+        )
+    })?;
 
     // Updating is deliberately outside the startup path. Wait for the helper before
     // exiting so a rapid second launch cannot race with an in-progress file switch.
@@ -160,7 +171,9 @@ fn run() -> Result<ExitCode, (String, u8)> {
         }
     }
 
-    Ok(ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8))
+    Ok(ExitCode::from(
+        status.code().unwrap_or(1).clamp(0, 255) as u8
+    ))
 }
 
 fn main() -> ExitCode {

@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use reqwest::blocking::{Client, Response};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -14,7 +14,8 @@ use std::{
 };
 use zip::ZipArchive;
 
-const MANIFEST_URL: &str = "https://github.com/diabellzee/Morphe-desktop-portable/releases/latest/download/manifest.json";
+const MANIFEST_URL: &str =
+    "https://github.com/diabellzee/Morphe-desktop-portable/releases/latest/download/manifest.json";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_JAR_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_JRE_ARCHIVE_BYTES: u64 = 220 * 1024 * 1024;
@@ -169,7 +170,10 @@ fn validate_manifest(manifest: &Manifest) -> Result<()> {
         || manifest.jre.major < 21
         || manifest.jre.architecture != "x64"
         || manifest.jre.os != "windows"
-        || !manifest.jre.version.starts_with(&format!("{}.", manifest.jre.major))
+        || !manifest
+            .jre
+            .version
+            .starts_with(&format!("{}.", manifest.jre.major))
     {
         bail!("manifest does not describe a supported Temurin Windows x64 JRE (Java 21 or newer)");
     }
@@ -211,7 +215,10 @@ fn fetch_manifest(client: &Client) -> Result<Manifest> {
         .error_for_status()
         .context("portable release manifest request failed")?;
 
-    if response.content_length().is_some_and(|len| len > MAX_MANIFEST_BYTES) {
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_MANIFEST_BYTES)
+    {
         bail!("manifest exceeds the size limit");
     }
     let mut bytes = Vec::new();
@@ -369,13 +376,23 @@ fn install_morphe(client: &Client, root: &Path, package: &MorphePackage) -> Resu
         if actual.eq_ignore_ascii_case(&package.sha256) {
             return Ok(final_dir);
         }
-        bail!("existing Morphe JAR for {} failed SHA-256 verification", package.version);
+        bail!(
+            "existing Morphe JAR for {} failed SHA-256 verification",
+            package.version
+        );
     }
     if final_dir.exists() {
-        bail!("incomplete application version directory exists: {}", final_dir.display());
+        bail!(
+            "incomplete application version directory exists: {}",
+            final_dir.display()
+        );
     }
 
-    let staging = app_root.join(format!(".staging-{}-{}", package.version, std::process::id()));
+    let staging = app_root.join(format!(
+        ".staging-{}-{}",
+        package.version,
+        std::process::id()
+    ));
     if staging.exists() {
         fs::remove_dir_all(&staging)?;
     }
@@ -495,7 +512,8 @@ fn extract_zip_safely(archive_path: &Path, destination: &Path) -> Result<()> {
             copied = copied
                 .checked_add(count as u64)
                 .context("expanded file size overflow")?;
-            if copied > declared_size || expanded - declared_size + copied > MAX_JRE_EXPANDED_BYTES {
+            if copied > declared_size || expanded - declared_size + copied > MAX_JRE_EXPANDED_BYTES
+            {
                 bail!("JRE ZIP entry exceeded its declared or global expanded size");
             }
             output_file.write_all(&buffer[..count])?;
@@ -520,10 +538,17 @@ fn install_jre(client: &Client, root: &Path, package: &JrePackage) -> Result<Pat
         return Ok(final_dir);
     }
     if final_dir.exists() {
-        bail!("incomplete JRE version directory exists: {}", final_dir.display());
+        bail!(
+            "incomplete JRE version directory exists: {}",
+            final_dir.display()
+        );
     }
 
-    let staging = runtime_root.join(format!(".staging-{}-{}", package.version, std::process::id()));
+    let staging = runtime_root.join(format!(
+        ".staging-{}-{}",
+        package.version,
+        std::process::id()
+    ));
     if staging.exists() {
         fs::remove_dir_all(&staging)?;
     }
@@ -562,7 +587,7 @@ fn install_jre(client: &Client, root: &Path, package: &JrePackage) -> Result<Pat
 fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
 
     let source_w: Vec<u16> = source.as_os_str().encode_wide().chain([0]).collect();
@@ -617,7 +642,7 @@ impl Drop for UpdaterMutex {
 
 #[cfg(windows)]
 fn acquire_updater_mutex() -> Result<Option<UpdaterMutex>> {
-    use windows_sys::Win32::Foundation::{GetLastError, SetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, SetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
 
     let name: Vec<u16> = "Local\\PortableDesktopDistributionUpdater"
@@ -627,9 +652,10 @@ fn acquire_updater_mutex() -> Result<Option<UpdaterMutex>> {
     unsafe { SetLastError(0) };
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if handle.is_null() {
-        bail!("could not create updater mutex (Windows error {})", unsafe {
-            GetLastError()
-        });
+        bail!(
+            "could not create updater mutex (Windows error {})",
+            unsafe { GetLastError() }
+        );
     }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe {
@@ -644,7 +670,6 @@ fn acquire_updater_mutex() -> Result<Option<UpdaterMutex>> {
 fn acquire_updater_mutex() -> Result<Option<()>> {
     Ok(Some(()))
 }
-
 
 fn update_check_due(root: &Path) -> Result<bool> {
     let marker = root.join("data").join("portable-updater-last-check.txt");
@@ -691,7 +716,10 @@ fn run_update(force: bool) -> Result<()> {
     };
 
     if !force && !update_check_due(&root)? {
-        append_log(&root, "Skipped update check; the six-hour interval has not elapsed.");
+        append_log(
+            &root,
+            "Skipped update check; the six-hour interval has not elapsed.",
+        );
         return Ok(());
     }
 
@@ -718,7 +746,10 @@ fn run_update(force: bool) -> Result<()> {
         }
     }
     if !jre_update {
-        validate_java_home(&root.join("runtime").join(&current.runtime), manifest.jre.major)?;
+        validate_java_home(
+            &root.join("runtime").join(&current.runtime),
+            manifest.jre.major,
+        )?;
     }
 
     let _app_dir = install_morphe(&client, &root, &manifest.morphe)?;
