@@ -74,10 +74,27 @@ $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 "$zipHash  $zipName" | Set-Content -Path "$zipPath.sha256" -Encoding ascii
 Copy-Item "build/build-info.json" "$dist/build-info.json"
 Copy-Item "$stage/manifest.json" "$dist/manifest.json"
+
+$sourceZipName = [string]$metadata.morphe.sourceArchiveName
+if ([string]::IsNullOrWhiteSpace($sourceZipName)) {
+    throw "Corresponding Source archive name is missing from build metadata."
+}
+$sourceBuildPath = Join-Path "build/source" $sourceZipName
+if (-not (Test-Path -LiteralPath $sourceBuildPath -PathType Leaf)) {
+    throw "Corresponding Source archive was not found: $sourceBuildPath"
+}
+$sourceDistPath = Join-Path $dist $sourceZipName
+Copy-Item -LiteralPath $sourceBuildPath -Destination $sourceDistPath
+$sourceHash = (Get-FileHash -LiteralPath $sourceDistPath -Algorithm SHA256).Hash.ToLowerInvariant()
+"$sourceHash  $sourceZipName" | Set-Content -Path "$sourceDistPath.sha256" -Encoding ascii
+
+$manifestHash = (Get-FileHash -LiteralPath "$dist/manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
+$buildInfoHash = (Get-FileHash -LiteralPath "$dist/build-info.json" -Algorithm SHA256).Hash.ToLowerInvariant()
 @(
     "$zipHash  $zipName"
-    "$(Get-FileHash "$dist/manifest.json" -Algorithm SHA256 | ForEach-Object Hash)  manifest.json"
-    "$(Get-FileHash "$dist/build-info.json" -Algorithm SHA256 | ForEach-Object Hash)  build-info.json"
+    "$sourceHash  $sourceZipName"
+    "$manifestHash  manifest.json"
+    "$buildInfoHash  build-info.json"
 ) | Set-Content -Path "$dist/SHA256SUMS.txt" -Encoding ascii
 
 if ($env:GITHUB_OUTPUT) {
