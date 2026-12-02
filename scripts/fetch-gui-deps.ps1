@@ -31,10 +31,21 @@ if (-not (Get-ChildItem -Path $runtimeExtract -Filter "java.exe" -File -Recurse 
     Expand-Archive -LiteralPath $jreArchive -DestinationPath $runtimeExtract -Force
 }
 
-$javaExe = (Get-ChildItem -Path $runtimeExtract -Filter "java.exe" -File -Recurse |
-    Where-Object { $_.Directory.Name -eq "bin" } |
-    Select-Object -First 1)
-if (-not $javaExe) { throw "Verified Temurin archive does not contain bin/java.exe." }
+# Source-file mode needs a JDK compiler, not a JRE. Use the hosted build
+# JDK for metadata introspection; the bundled Temurin JRE remains the runtime
+# that is packaged and later used by the application.
+$javacCommand = Get-Command javac.exe -ErrorAction SilentlyContinue
+if (-not $javacCommand) {
+    throw "A JDK with javac.exe is required to introspect Morphe BootstrapConstants."
+}
+$javaExe = Join-Path $javacCommand.Source.Replace("javac.exe", "") "java.exe"
+if (-not (Test-Path $javaExe -PathType Leaf)) {
+    throw "The hosted JDK javac.exe does not have a matching java.exe."
+}
+$javaVersion = (& $javaExe -version 2>&1 | Out-String)
+if ($javaVersion -notmatch '"(2[1-9]|[3-9][0-9])') {
+    throw "The hosted JDK must be Java 21 or newer to load the Morphe JAR. Detected: $javaVersion"
+}
 
 $probe = Join-Path (Resolve-Path ".").Path "build/read-bootstrap-constants.java"
 @'
