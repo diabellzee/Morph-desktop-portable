@@ -1,9 +1,12 @@
 [package]
-name = "morphe-portable"
+name = "portable-launcher"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "MorphePortable"
+name = "PortableLauncher"
 path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

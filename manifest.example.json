@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "channel": "stable",
+  "portableVersion": "0.2.0",
+  "morphe": {
+    "version": "2.5.0",
+    "tag": "v2.5.0",
+    "url": "https://github.com/MorpheApp/morphe-desktop/releases/download/v2.5.0/morphe-desktop-2.5.0-all.jar",
+    "sha256": "replace-with-upstream-release-sha256",
+    "sizeBytes": 46005405,
+    "sourceRepo": "MorpheApp/morphe-desktop"
+  },
+  "jre": {
+    "distribution": "temurin",
+    "major": 25,
+    "version": "25.0.5+8",
+    "architecture": "x64",
+    "os": "windows",
+    "url": "https://github.com/adoptium/temurin25-binaries/releases/",
+    "sha256": "replace-with-adoptium-sha256",
+    "sizeBytes": 1
+  }
+}

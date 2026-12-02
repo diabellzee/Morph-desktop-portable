@@ -1,88 +1,186 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::{
     env,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 
+#[derive(Debug)]
+struct ActiveVersions {
+    app: String,
+    runtime: String,
+}
+
+fn valid_component(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value != "."
+        && value != ".."
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-' | b'_'))
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+}
+
+fn read_state(path: &Path) -> Option<ActiveVersions> {
+    let contents = std::fs::read_to_string(path).ok()?;
+    let mut schema = None;
+    let mut app = None;
+    let mut runtime = None;
+
+    for line in contents.lines() {
+        let (key, value) = line.split_once('=')?;
+        match key {
+            "schema" => schema = Some(value),
+            "app" => app = Some(value),
+            "runtime" => runtime = Some(value),
+            _ => return None,
+        }
+    }
+
+    if schema != Some("1") {
+        return None;
+    }
+
+    let app = app?;
+    let runtime = runtime?;
+    (valid_component(app) && valid_component(runtime)).then(|| ActiveVersions {
+        app: app.to_owned(),
+        runtime: runtime.to_owned(),
+    })
+}
+
+fn active_state(root: &Path) -> Option<ActiveVersions> {
+    read_state(&root.join("current.txt"))
+        .or_else(|| read_state(&root.join("previous.txt")))
+}
+
+#[cfg(windows)]
+fn show_error(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+    let title: Vec<u16> = "Portable Desktop".encode_utf16().chain([0]).collect();
+    let body: Vec<u16> = message.encode_utf16().chain([0]).collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            body.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn show_error(message: &str) {
+    eprintln!("{message}");
+}
+
+fn fail(message: impl AsRef<str>, code: u8) -> ExitCode {
+    show_error(message.as_ref());
+    ExitCode::from(code)
+}
+
 fn portable_root() -> Option<PathBuf> {
-    env::current_exe().ok()?.parent()?.to_path_buf().into()
+    env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }
 
-fn read_current_runtime(root: &Path) -> Option<String> {
-    let p = root.join("runtime").join("current.txt");
-    std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
-}
+fn run() -> Result<ExitCode, (String, u8)> {
+    let root = portable_root()
+        .ok_or_else(|| ("Cannot determine the portable application directory.".to_owned(), 2))?;
 
-fn main() -> ExitCode {
-    let root = match portable_root() {
-        Some(p) => p,
-        None => {
-            eprintln!("Morphe Portable: cannot determine executable directory.");
-            return ExitCode::from(2);
-        }
-    };
-
-    let runtime_version = match read_current_runtime(&root) {
-        Some(v) => v,
-        None => {
-            eprintln!("Morphe Portable: runtime/current.txt is missing.");
-            return ExitCode::from(3);
-        }
-    };
+    let versions = active_state(&root)
+        .ok_or_else(|| ("Portable version state is missing or invalid.".to_owned(), 3))?;
 
     let javaw = root
         .join("runtime")
-        .join(&runtime_version)
+        .join(&versions.runtime)
         .join("bin")
         .join("javaw.exe");
-
-    let jar = root.join("app").join("morphe-desktop.jar");
+    let jar = root
+        .join("app")
+        .join(&versions.app)
+        .join("morphe-desktop.jar");
     let data = root.join("data");
 
     if !javaw.is_file() {
-        eprintln!("Morphe Portable: bundled Java runtime is missing.");
-        return ExitCode::from(4);
+        return Err(("The selected Java runtime is missing. Re-extract the portable package or restore the previous version.".to_owned(), 4));
     }
     if !jar.is_file() {
-        eprintln!("Morphe Portable: Morphe JAR is missing.");
-        return ExitCode::from(5);
+        return Err(("The selected application JAR is missing. Re-extract the portable package or restore the previous version.".to_owned(), 5));
     }
 
-    let _ = std::fs::create_dir_all(&data);
+    std::fs::create_dir_all(&data)
+        .map_err(|e| (format!("Cannot create portable data directory:\n{e}"), 6))?;
 
-    let mut child = match Command::new(javaw)
+    let mut child = Command::new(&javaw)
         .arg("-jar")
         .arg(&jar)
-        .args(env::args().skip(1))
+        .args(env::args_os().skip(1))
         .env("MORPHE_DATA_DIR", &data)
         .current_dir(&root)
         .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Morphe Portable: failed to start Java: {e}");
-            return ExitCode::from(6);
-        }
-    };
+        .map_err(|e| (format!("Unable to start the bundled Java runtime:\n{e}"), 7))?;
 
-    // The updater runs independently and waits for the Java child to exit.
-    // This keeps the launcher tiny and avoids network code in the hot path.
-    let updater = root.join("MorphePortableUpdater.exe");
+    let status = child
+        .wait()
+        .map_err(|e| (format!("Unable to wait for the application process:\n{e}"), 8))?;
+
+    // Updating is deliberately outside the startup path. Wait for the helper before
+    // exiting so a rapid second launch cannot race with an in-progress file switch.
+    let updater = root.join("PortableUpdater.exe");
     if updater.is_file() {
-        let _ = Command::new(updater)
-            .arg("--wait-pid")
-            .arg(child.id().to_string())
-            .current_dir(&root)
-            .spawn();
+        #[cfg(windows)]
+        use std::os::windows::process::CommandExt;
+
+        let mut command = Command::new(updater);
+        command.arg("--update").current_dir(&root);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+
+        if let Ok(mut updater_process) = command.spawn() {
+            let _ = updater_process.wait();
+        }
     }
 
-    let status = child.wait();
+    Ok(ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8))
+}
 
-    match status {
-        Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
-        Err(e) => {
-            eprintln!("Morphe Portable: failed to start Java: {e}");
-            ExitCode::from(6)
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err((message, code)) => fail(message, code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_path_traversal_components() {
+        for bad in ["..", ".", "../runtime", "25/../../x", "25\\..\\x", ""] {
+            assert!(!valid_component(bad), "accepted {bad:?}");
         }
+    }
+
+    #[test]
+    fn accepts_version_components() {
+        for good in ["2.5.0", "25.0.5+8", "25.0.5-1"] {
+            assert!(valid_component(good), "rejected {good:?}");
+        }
+    }
+
+    #[test]
+    fn parses_state_and_rejects_unknown_fields() {
+        let path = std::env::temp_dir().join(format!("portable-state-{}.txt", std::process::id()));
+        std::fs::write(&path, "schema=1\napp=2.5.0\nruntime=25.0.5+8\n").unwrap();
+        let state = read_state(&path).unwrap();
+        assert_eq!(state.app, "2.5.0");
+        assert_eq!(state.runtime, "25.0.5+8");
+        std::fs::write(&path, "schema=1\napp=2.5.0\nruntime=25.0.5\nunknown=x\n").unwrap();
+        assert!(read_state(&path).is_none());
+        let _ = std::fs::remove_file(path);
     }
 }
