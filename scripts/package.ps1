@@ -25,8 +25,10 @@ Copy-Item "target/x86_64-pc-windows-msvc/release/PortableLauncher.exe" "$stage/P
 Copy-Item "target/x86_64-pc-windows-msvc/release/PortableUpdater.exe" "$stage/PortableUpdater.exe"
 
 $extract = Join-Path (Resolve-Path ".").Path "build/runtime/extracted"
-if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-Expand-Archive -Path "build/runtime/temurin-jre.zip" -DestinationPath $extract -Force
+if (-not (Test-Path (Join-Path $extract "bin/javaw.exe") -PathType Leaf)) {
+    if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+    Expand-Archive -LiteralPath "build/runtime/temurin-jre.zip" -DestinationPath $extract -Force
+}
 $javaw = Get-ChildItem -Path $extract -Filter "javaw.exe" -File -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
 if (-not $javaw) { throw "Temurin archive does not contain bin/javaw.exe." }
 $javaHome = $javaw.Directory.Parent.FullName
