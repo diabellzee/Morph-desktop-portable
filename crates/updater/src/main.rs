@@ -20,6 +20,7 @@ const MAX_JAR_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_JRE_ARCHIVE_BYTES: u64 = 220 * 1024 * 1024;
 const MAX_JRE_EXPANDED_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ZIP_ENTRIES: usize = 20_000;
+const UPDATE_CHECK_INTERVAL_SECS: u64 = 6 * 60 * 60;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,7 +103,7 @@ fn read_state(path: &Path) -> Option<ActiveVersions> {
     }
     let app = app?;
     let runtime = runtime?;
-    (valid_component(app) && valid_component(runtime)).then(|| ActiveVersions {
+    (valid_component(app) && valid_component(runtime)).then_some(ActiveVersions {
         app: app.to_owned(),
         runtime: runtime.to_owned(),
     })
@@ -165,10 +166,10 @@ fn validate_manifest(manifest: &Manifest) -> Result<()> {
         bail!("JRE archive size is outside the accepted range");
     }
     if manifest.jre.distribution.to_ascii_lowercase() != "temurin"
-        || manifest.jre.major != 25
+        || manifest.jre.major < 21
         || manifest.jre.architecture != "x64"
         || manifest.jre.os != "windows"
-        || !manifest.jre.version.starts_with("25.")
+        || !manifest.jre.version.starts_with(&format!("{}.", manifest.jre.major))
     {
         bail!("manifest does not describe the supported Temurin 25 Windows x64 runtime");
     }
@@ -317,7 +318,7 @@ fn download_verified(
 fn version_numbers(value: &str) -> Vec<u64> {
     value
         .trim_start_matches('v')
-        .split(|c| matches!(c, '.' | '+' | '-'))
+        .split(['.', '+', '-'])
         .filter_map(|part| {
             let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
             if digits.is_empty() {
@@ -418,7 +419,7 @@ fn find_java_home(extracted: &Path) -> Result<PathBuf> {
     bail!("archive does not contain a valid Windows JRE home")
 }
 
-fn validate_java_home(java_home: &Path) -> Result<()> {
+fn validate_java_home(java_home: &Path, required_major: u32) -> Result<()> {
     let output = Command::new(java_home.join("bin").join("java.exe"))
         .arg("-version")
         .output()
@@ -431,8 +432,8 @@ fn validate_java_home(java_home: &Path) -> Result<()> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    if !version_output.contains("\"25") {
-        bail!("staged Java runtime is not Java 25");
+    if !version_output.contains(&format!("\"{required_major}")) {
+        bail!("staged Java runtime is not Java {required_major}");
     }
     Ok(())
 }
@@ -501,7 +502,7 @@ fn install_jre(client: &Client, root: &Path, package: &JrePackage) -> Result<Pat
     if final_dir.join("bin").join("javaw.exe").is_file()
         && final_dir.join("bin").join("java.exe").is_file()
     {
-        validate_java_home(&final_dir)?;
+        validate_java_home(&final_dir, package.major)?;
         return Ok(final_dir);
     }
     if final_dir.exists() {
@@ -527,7 +528,7 @@ fn install_jre(client: &Client, root: &Path, package: &JrePackage) -> Result<Pat
         )?;
         extract_zip_safely(&archive_path, &extracted)?;
         let java_home = find_java_home(&extracted)?;
-        validate_java_home(&java_home)?;
+        validate_java_home(&java_home, package.major)?;
 
         // Keep the runtime version directory flat: runtime/<version>/bin/javaw.exe.
         fs::rename(&java_home, &final_dir)?;
@@ -602,13 +603,14 @@ impl Drop for UpdaterMutex {
 
 #[cfg(windows)]
 fn acquire_updater_mutex() -> Result<Option<UpdaterMutex>> {
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::Foundation::{GetLastError, SetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
 
     let name: Vec<u16> = "Local\\PortableDesktopDistributionUpdater"
         .encode_utf16()
         .chain([0])
         .collect();
+    unsafe { SetLastError(0) };
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if handle.is_null() {
         bail!("could not create updater mutex (Windows error {})", unsafe {
@@ -629,6 +631,65 @@ fn acquire_updater_mutex() -> Result<Option<()>> {
     Ok(Some(()))
 }
 
+
+fn claim_update_check_window(root: &Path) -> Result<bool> {
+    let data = root.join("data");
+    fs::create_dir_all(&data)?;
+    let marker = data.join("portable-updater-last-check.txt");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default();
+
+    if let Ok(contents) = fs::read_to_string(&marker) {
+        if let Ok(previous) = contents.trim().parse::<u64>() {
+            if now.saturating_sub(previous) < UPDATE_CHECK_INTERVAL_SECS {
+                return Ok(false);
+            }
+        }
+    }
+
+    let temporary = data.join(format!(".last-check-{}.tmp", std::process::id()));
+    {
+        let mut file = File::create(&temporary)?;
+        writeln!(file, "{now}")?;
+        file.sync_all()?;
+    }
+    atomic_replace(&temporary, &marker)?;
+    Ok(true)
+}
+
+fn prune_version_directories(
+    root: &Path,
+    component: &str,
+    keep_current: &str,
+    keep_previous: &str,
+) -> Result<()> {
+    let directory = root.join(component);
+    if !directory.is_dir() {
+        return Ok(());
+    }
+
+    for entry in fs::read_dir(&directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+
+        // The updater mutex guarantees no concurrent writer is using staging.
+        if name.starts_with(".staging-") {
+            let _ = fs::remove_dir_all(path);
+        } else if valid_component(&name) && name != keep_current && name != keep_previous {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+    Ok(())
+}
+
 fn run_update() -> Result<()> {
     let root = root()?;
     let _mutex = match acquire_updater_mutex()? {
@@ -639,9 +700,16 @@ fn run_update() -> Result<()> {
         }
     };
 
+    if !claim_update_check_window(&root)? {
+        append_log(&root, "Skipped update check; the six-hour interval has not elapsed.");
+        return Ok(());
+    }
+
     let client = build_http_client()?;
     let manifest = fetch_manifest(&client)?;
-    let current = read_state(&root.join("current.txt"))
+    let current_state = read_state(&root.join("current.txt"));
+    let needs_repair = current_state.is_none();
+    let current = current_state
         .or_else(|| read_state(&root.join("previous.txt")))
         .context("no valid current or previous version state was found")?;
 
@@ -660,7 +728,7 @@ fn run_update() -> Result<()> {
         }
     }
     if !jre_update {
-        validate_java_home(&root.join("runtime").join(&current.runtime))?;
+        validate_java_home(&root.join("runtime").join(&current.runtime), manifest.jre.major)?;
     }
 
     let _app_dir = install_morphe(&client, &root, &manifest.morphe)?;
@@ -675,7 +743,7 @@ fn run_update() -> Result<()> {
         current.app, current.runtime
     );
 
-    if next_state != previous_state {
+    if next_state != previous_state || needs_repair {
         // Save rollback target first. The active pointer is one atomic file switch,
         // so the launcher can never observe a mixed JAR/JRE pair.
         write_state_atomic(&root, "previous.txt", &previous_state)?;
@@ -690,6 +758,10 @@ fn run_update() -> Result<()> {
     } else {
         append_log(&root, "No Morphe or JRE update is available.");
     }
+
+    let previous = read_state(&root.join("previous.txt")).unwrap_or(current);
+    prune_version_directories(&root, "app", &manifest.morphe.version, &previous.app)?;
+    prune_version_directories(&root, "runtime", &manifest.jre.version, &previous.runtime)?;
     Ok(())
 }
 

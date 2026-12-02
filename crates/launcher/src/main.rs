@@ -45,7 +45,7 @@ fn read_state(path: &Path) -> Option<ActiveVersions> {
 
     let app = app?;
     let runtime = runtime?;
-    (valid_component(app) && valid_component(runtime)).then(|| ActiveVersions {
+    (valid_component(app) && valid_component(runtime)).then_some(ActiveVersions {
         app: app.to_owned(),
         runtime: runtime.to_owned(),
     })
