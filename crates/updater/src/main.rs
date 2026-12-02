@@ -1105,7 +1105,10 @@ fn cleanup_old_versions(root: &Path) -> Result<()> {
                 .is_some_and(|age| age >= Duration::from_secs(24 * 60 * 60));
 
             if stale && fs::remove_dir_all(&path).is_ok() {
-                append_log(root, &format!("Removed stale {kind} updater directory {name}."));
+                append_log(
+                    root,
+                    &format!("Removed stale {kind} updater directory {name}."),
+                );
             }
         }
     }
