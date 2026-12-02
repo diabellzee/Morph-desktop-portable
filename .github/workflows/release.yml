@@ -120,6 +120,7 @@ jobs:
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
+          toolchain: stable
           targets: x86_64-pc-windows-msvc
           components: rustfmt, clippy
 
@@ -158,4 +159,31 @@ jobs:
           $title = "${{ steps.package.outputs.release_title }}"
           $zip = "dist/${{ steps.package.outputs.zip_name }}"
           $source = "dist/${{ steps.package.outputs.source_zip_name }}"
-          gh release create $tag $zip "$zip.sha256" $source "$source.sha256" "dist/manifest.json" "dist/build-info.json" "dist/SHA256SUMS.txt" --title $title --notes "Automated unofficial portable Windows x64 package. The Corresponding Source archive, Morphe/Temurin versions, and SHA-256 checksums are included in this release." --target $env:GITHUB_SHA
+          $assetPaths = @(
+            $zip
+            "$zip.sha256"
+            $source
+            "$source.sha256"
+            "dist/manifest.json"
+            "dist/build-info.json"
+            "dist/SHA256SUMS.txt"
+          )
+          foreach ($asset in $assetPaths) {
+            if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) {
+              throw "Release asset is missing: $asset"
+            }
+          }
+
+          $notes = "Automated unofficial portable Windows x64 package. The Corresponding Source archive, Morphe/Temurin versions, and SHA-256 checksums are included in this release."
+          gh release view $tag --json tagName --jq .tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Updating existing release $tag"
+            gh release edit $tag --title $title --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw "Could not update existing GitHub Release $tag." }
+            gh release upload $tag @assetPaths --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Could not upload assets to GitHub Release $tag." }
+          } else {
+            Write-Host "Creating release $tag"
+            gh release create $tag @assetPaths --title $title --notes $notes --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "Could not create GitHub Release $tag." }
+          }
